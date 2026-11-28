@@ -85,7 +85,7 @@ def fake_get(url, params=None, headers=None, timeout=None, **_k):
 
 def fake_post(url, data=None, json=None, headers=None, files=None, content=None, timeout=None, **_k):
     calls.append(("POST", url, data or json, headers or {}))
-    if url.endswith("/pg_10/video_reels"):
+    if url.endswith("/video_reels"):
         if (data or {}).get("upload_phase") == "start":
             return R(200, {"video_id": "reel_vid_1", "upload_url": "https://rupload.facebook.com/video-upload/v21.0/reel_vid_1"})
         if (data or {}).get("upload_phase") == "finish":

@@ -84,7 +84,8 @@ def fake_ai_call(model, prompt, schema, timeout=None, temperature=0.4, images=No
 
 with ctx.as_user(auth.local_user().id), patch.object(ai, "call", side_effect=fake_ai_call):
     # Silent video (`words=[]`) with `use_vision=True` + model rejecting images on try 1 -> retries without images & still finds clip!
-    found, meta = brain.find_clips([], [0.0] * 12, 10.0, title="Silent Vlog", video_src=src_vid, use_vision=True, min_len=5, max_len=10)
+    import numpy as np
+    found, meta = brain.find_clips([], np.zeros(12), 10.0, title="Silent Vlog", video_src=src_vid, use_vision=True, min_len=5, max_len=10)
     check("Vision sends contact sheets and gracefully falls back if a text-only model rejects images",
           (seen_imgs, len(found), found[0]["title"]), ([True, False], 1, "Great visual moment"))
 
