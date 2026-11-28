@@ -60,8 +60,26 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+def _stamp_mac_icon(png_path: Path, targets: list[Path]) -> None:
+    """Stamp `png_path` as the Finder / Dock icon on macOS files and `.app` bundles via NSWorkspace."""
+    if sys.platform != "darwin" or not png_path.is_file() or not shutil.which("osascript"):
+        return
+    existing = [str(t.resolve()) for t in targets if t.exists()]
+    if not existing:
+        return
+    import json as _json
+    js = (
+        'ObjC.import("AppKit");'
+        f'var img = $.NSImage.alloc.initWithContentsOfFile({ _json.dumps(str(png_path.resolve())) });'
+        'var ws = $.NSWorkspace.sharedWorkspace;'
+        f'var list = { _json.dumps(existing) };'
+        'for (var i = 0; i < list.length; i++) { ws.setIconForFileOptions(img, list[i], 0); }'
+    )
+    subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=15)
+
+
 def build_mac_app(dest_dir: Path = None) -> Path:
-    """Create a native macOS `PeakCut.app` bundle that launches the PeakCut Desktop Launcher."""
+    """Create a native macOS `PeakCut.app` bundle with PeakCut's square orange winking play-button icon."""
     target_root = Path(dest_dir) if dest_dir else config.ROOT
     app_path = target_root / "PeakCut.app"
     contents = app_path / "Contents"
@@ -70,11 +88,12 @@ def build_mac_app(dest_dir: Path = None) -> Path:
     for d in (macos, res):
         d.mkdir(parents=True, exist_ok=True)
 
-    # Generate AppIcon.icns from web/brand/logo-email.png when sips + iconutil exist on macOS
-    png = config.ROOT / "web" / "brand" / "logo-email.png"
+    # Use 1024x1024 square app-icon.png (rendered from favicon.svg), falling back to peakcut.ico
+    png = config.ROOT / "web" / "brand" / "app-icon.png"
     icns = res / "AppIcon.icns"
     if sys.platform == "darwin" and png.is_file() and shutil.which("sips") and shutil.which("iconutil"):
         iconset = contents / "AppIcon.iconset"
+        shutil.rmtree(iconset, ignore_errors=True)
         iconset.mkdir(exist_ok=True)
         try:
             for sz in (16, 32, 128, 256, 512):
@@ -90,11 +109,12 @@ def build_mac_app(dest_dir: Path = None) -> Path:
         "CFBundleName": "PeakCut",
         "CFBundleDisplayName": "PeakCut",
         "CFBundleIdentifier": "app.peakcut.launcher",
-        "CFBundleVersion": "2.0.0",
+        "CFBundleVersion": "2.0.1",
         "CFBundleShortVersionString": "2.0",
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": "PeakCut",
         "CFBundleIconFile": "AppIcon",
+        "CFBundleIconName": "AppIcon",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
     }
@@ -112,6 +132,12 @@ def build_mac_app(dest_dir: Path = None) -> Path:
     exe = macos / "PeakCut"
     exe.write_text(script, encoding="utf-8")
     exe.chmod(0o755)
+
+    targets = [app_path]
+    if target_root == config.ROOT:
+        targets += [config.ROOT / "Launcher.command", config.ROOT / "start.command", config.ROOT / "setup.command"]
+    _stamp_mac_icon(png, targets)
+    subprocess.run(["touch", str(app_path)], capture_output=True)
     return app_path
 
 
@@ -137,6 +163,20 @@ def run_gui(port: int = None) -> bool:
     root.geometry("560x440")
     root.minsize(520, 400)
     root.configure(bg="#111318")
+    icon_png = config.ROOT / "web" / "brand" / "app-icon.png"
+    icon_ico = config.ROOT / "web" / "brand" / "peakcut.ico"
+    if os.name == "nt" and icon_ico.is_file():
+        try:
+            root.iconbitmap(str(icon_ico))
+        except Exception:  # noqa: BLE001
+            pass
+    elif icon_png.is_file():
+        try:
+            _icon_img = tk.PhotoImage(file=str(icon_png))
+            root.iconphoto(True, _icon_img)
+            root._icon_ref = _icon_img  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            pass
 
     BG, CARD, FG, DIM, ACCENT, OK, WARN = "#111318", "#1A1D24", "#F3F4F6", "#9CA3AF", "#FF7A1A", "#22C55E", "#F59E0B"
 

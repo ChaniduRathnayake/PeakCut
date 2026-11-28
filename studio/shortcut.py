@@ -68,10 +68,13 @@ def create(port: int, folder: str = "") -> list:
     if sys.platform == "darwin":
         out = Path(folder or Path.home() / "Desktop") / "PeakCut.command"
         out.write_text(f"#!/bin/sh\n{run}\n", encoding="utf-8")
-    else:
-        out = Path(folder or Path.home() / ".local/share/applications") / "peakcut.desktop"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("[Desktop Entry]\nType=Application\nName=PeakCut\n"
-                       f"Exec=sh -c {shlex.quote(run)}\nIcon={config.ROOT / 'web/brand/favicon.svg'}\nTerminal=false\n", encoding="utf-8")
+        out.chmod(0o755)
+        from . import launcher
+        launcher._stamp_mac_icon(config.ROOT / "web" / "brand" / "app-icon.png", [out])
+        return [str(out)]
+    out = Path(folder or Path.home() / ".local/share/applications") / "peakcut.desktop"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("[Desktop Entry]\nType=Application\nName=PeakCut\n"
+                   f"Exec=sh -c {shlex.quote(run)}\nIcon={config.ROOT / 'web/brand/favicon.svg'}\nTerminal=false\n", encoding="utf-8")
     out.chmod(0o755)
     return [str(out)]

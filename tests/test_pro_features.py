@@ -180,9 +180,11 @@ check("launcher.hardware_summary detects FFmpeg, video encoder, and speech devic
       (hw["ffmpeg"], bool(hw["video"]), bool(hw["speech"])), (True, True, True))
 app_dir = Path(tempfile.mkdtemp(prefix="pc-macapp-"))
 bundle = launcher.build_mac_app(app_dir)
-check("launcher.build_mac_app creates a valid PeakCut.app bundle with Info.plist and executable",
-      ((bundle / "Contents" / "Info.plist").is_file(), os.access(bundle / "Contents" / "MacOS" / "PeakCut", os.X_OK)),
-      (True, True))
+icns_ok = (bundle / "Contents" / "Resources" / "AppIcon.icns").is_file() if sys.platform == "darwin" else True
+check("launcher.build_mac_app creates a valid PeakCut.app bundle with Info.plist, executable, and AppIcon.icns",
+      ((bundle / "Contents" / "Info.plist").is_file(), os.access(bundle / "Contents" / "MacOS" / "PeakCut", os.X_OK),
+       (config.ROOT / "web" / "brand" / "app-icon.png").is_file(), icns_ok),
+      (True, True, True, True))
 
 # ---- web/index.html inline JavaScript syntax check (macOS JavaScriptCore when present)
 if sys.platform == "darwin" and shutil.which("osascript"):
