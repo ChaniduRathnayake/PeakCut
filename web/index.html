@@ -5453,6 +5453,14 @@ function tplChip(id, val, o = {}) {
   return `<span class="tpc"><input type="hidden" id="${id}" value="${esc(shown && !(!t && o.made) ? shown.id : "")}"${o.k ? ` data-k="${o.k}"` : ""}>
     <button type="button" class="chip tpc-btn" data-act="tplpick" data-for="${id}"${o.made ? ' data-made="1"' : ""} aria-label="Style: ${esc(label)}">${shown ? `<span class="tpm">${tplPrev(shown.look, {mini: true})}</span>` : ic("film")}<span class="pv"><small>Style</small>${esc(label)}</span></button></span>`;
 }
+// pointing at a Style chip: the style big and playing, next to it
+function tplHover(btn) {
+  let pop = $("#tpcpop");
+  if (!pop) { pop = document.createElement("div"); pop.id = "tpcpop"; pop.className = "tpc-pop"; document.body.append(pop); }
+  const t = tplOf($("#" + btn.dataset.for)?.value); if (!t) return;
+  pop.innerHTML = `${tplPrev(t.look, {play: "chip", video: true})}<span><b>${esc(t.name)}</b>Click to change</span>`;
+  const r = btn.getBoundingClientRect(), w = 200, h = w * 16 / 9 + 40;
+  const up = r.top > h + 16;
   pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
   pop.style.top = (up ? r.top - h - 10 : r.bottom + 10) + "px";
   pop.hidden = false;

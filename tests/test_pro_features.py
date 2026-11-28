@@ -184,6 +184,19 @@ check("launcher.build_mac_app creates a valid PeakCut.app bundle with Info.plist
       ((bundle / "Contents" / "Info.plist").is_file(), os.access(bundle / "Contents" / "MacOS" / "PeakCut", os.X_OK)),
       (True, True))
 
+# ---- web/index.html inline JavaScript syntax check (macOS JavaScriptCore when present)
+if sys.platform == "darwin" and shutil.which("osascript"):
+    import re as _re
+    js = _re.findall(r"<script[^>]*>(.*?)</script>", (config.ROOT / "web" / "index.html").read_text(encoding="utf-8"), _re.S)[-1]
+    jsf = work / "index_check.js"
+    jsf.write_text(js, encoding="utf-8")
+    jsc = subprocess.run(
+        ["osascript", "-l", "JavaScript", "-e",
+         f'var s = ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError("{jsf}", $.NSUTF8StringEncoding, null)); new Function(s); "OK";'],
+        capture_output=True, text=True,
+    )
+    check("web/index.html JavaScript parses with zero syntax errors", (jsc.returncode, jsc.stdout.strip()), (0, "OK"))
+
 shutil.rmtree(app_dir, ignore_errors=True)
 shutil.rmtree(work, ignore_errors=True)
 db.engine.dispose()
