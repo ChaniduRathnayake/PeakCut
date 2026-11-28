@@ -2255,7 +2255,8 @@ def speech_list(request: Request):
     from . import fetch_model
     return {"models": [{"lang": k, "label": m[0], "size_mb": m[3], "credit": m[4], "state": fetch_model.status(k),
                         "percent": fetch_model.state[k]["percent"], "error": fetch_model.state[k]["error"],
-                        "default": k == fetch_model.DEFAULT} for k, m in fetch_model.MODELS.items()]}
+                        "default": k == fetch_model.DEFAULT} for k, m in fetch_model.MODELS.items()],
+            "hardware": {"video": render.encoder_status(), "speech": transcribe.device_status()}}
 
 
 @app.post("/api/speech/{lang}")

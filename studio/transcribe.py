@@ -8,27 +8,118 @@ machine cannot be reached, the pieces are done here instead, so transcription ne
 import os
 import queue
 import re
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
 from . import fetch_model
 
 _lock = threading.Lock()
+_dll_handles: list = []          # kept alive on Windows so added DLL folders stay registered
+
+
+def _nvidia_lib_dirs() -> list:
+    """Folders where pip puts NVIDIA's CUDA and cuDNN libraries (`pip install -r requirements-gpu.txt`), so Windows
+    and Linux find them without a full system CUDA Toolkit install."""
+    dirs = []
+    seen = set()
+    sub = "bin" if os.name == "nt" else "lib"
+    for entry in list(sys.path):
+        if not entry:
+            continue
+        nv = Path(entry) / "nvidia"
+        try:
+            if not nv.is_dir():
+                continue
+            for p in nv.glob(f"*/{sub}"):
+                s = str(p.resolve())
+                if s not in seen and p.is_dir():
+                    seen.add(s)
+                    dirs.append(s)
+        except OSError:
+            pass
+    return dirs
+
+
+def _add_nvidia_dlls() -> None:
+    dirs = _nvidia_lib_dirs()
+    if not dirs:
+        return
+    if os.name == "nt" and hasattr(os, "add_dll_directory"):
+        for d in dirs:
+            try:
+                _dll_handles.append(os.add_dll_directory(d))
+            except OSError:
+                pass
+        cur = os.environ.get("PATH", "")
+        add = [d for d in dirs if d not in cur.split(os.pathsep)]
+        if add:
+            os.environ["PATH"] = os.pathsep.join(add + ([cur] if cur else []))
+
+
+def _has_nvidia_gpu() -> bool:
+    """Does this computer have an NVIDIA graphics card with working drivers?"""
+    if sys.platform == "darwin":
+        return False
+    import ctypes
+    names = ("nvml.dll",) if os.name == "nt" else ("libnvidia-ml.so.1", "libnvidia-ml.so")
+    for lib in names:
+        try:
+            nv = ctypes.CDLL(lib)
+            if nv.nvmlInit_v2() == 0:
+                h = ctypes.c_void_p()
+                return nv.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(h)) == 0
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def _sherpa_has_cuda() -> bool:
+    """Was the installed sherpa-onnx built with CUDA support?"""
+    import importlib.util
+    try:
+        spec = importlib.util.find_spec("sherpa_onnx")
+        pkg = Path(spec.origin).parent if spec and spec.origin else None
+        if not pkg or not pkg.is_dir():
+            return False
+        for folder in (pkg / "lib", pkg):
+            if folder.is_dir() and any("providers_cuda" in f.name.lower() for f in folder.iterdir()):
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def _pick_provider(raw: str) -> str:
+    raw = (raw or "auto").strip().lower()
+    if raw in ("cpu", "cuda"):
+        return raw
+    return "cuda" if _has_nvidia_gpu() and _sherpa_has_cuda() else "cpu"
+
 
 # Several copies of the speech model, each on a few cores, instead of one copy on all of them: one copy cannot keep
 # a big machine busy, and several videos transcribing at once would queue behind each other inside it. On a small
 # machine (under 8 cores) this is still a single copy, as before.
 _CPUS = os.cpu_count() or 4
-PROVIDER = os.environ.get("PEAKCUT_ASR_PROVIDER", "cpu").strip().lower() or "cpu"      # "cuda" on a graphics card
+RAW_PROVIDER = os.environ.get("PEAKCUT_ASR_PROVIDER", "auto").strip().lower() or "auto"   # "auto", "cuda" or "cpu"
+_add_nvidia_dlls()
+PROVIDER = _pick_provider(RAW_PROVIDER)
 THREADS = int(os.environ.get("PEAKCUT_ASR_THREADS") or (4 if _CPUS >= 8 else max(2, _CPUS - 2)))
-# With a graphics-card machine (PEAKCUT_ASR_URL), this machine's processors only stand in while it is away: one
-# copy, so captions here never take more than a few cores from recordings and the website. Without one, every core
-# this machine can spare.
+# With a graphics card here or on a second machine (PEAKCUT_ASR_URL), one copy on the card handles everything (or
+# stands in while the second machine is away). On processors alone, every core this machine can spare.
 COPIES = int(os.environ.get("PEAKCUT_ASR_COPIES") or (1 if PROVIDER != "cpu" or os.environ.get("PEAKCUT_ASR_URL", "").strip()
                                                       else max(1, _CPUS // THREADS) if _CPUS >= 8 else 1))
 IDLE = int(os.environ.get("PEAKCUT_ASR_IDLE_MINUTES", "15")) * 60      # a language unused this long is put away
+
+
+def device_status() -> dict:
+    """What the Settings page shows for speech-to-text hardware."""
+    gpu, cuda_lib = _has_nvidia_gpu(), _sherpa_has_cuda()
+    label = "NVIDIA graphics card (CUDA)" if PROVIDER == "cuda" else "Processor (CPU)"
+    return {"provider": PROVIDER, "mode": RAW_PROVIDER, "label": label, "gpu_found": gpu, "cuda_lib": cuda_lib}
 
 
 class _Pool:
@@ -168,21 +259,40 @@ def _load_sherpa():
 
 
 def _new(lang: str = fetch_model.DEFAULT):
+    global PROVIDER, BATCH
     sherpa_onnx = _sherpa()
     # English is downloaded here, once, if it was never fetched. Other languages are only ever downloaded when
     # someone asks for them; here we only wait for a download already running.
     fetch_model.ensure(lang, start=lang == fetch_model.DEFAULT)
     d = fetch_model.folder(lang)
-    return sherpa_onnx.OfflineRecognizer.from_transducer(
-        **_model_files(d),
-        tokens=str(d / "tokens.txt"),
-        num_threads=THREADS,
-        sample_rate=16000,
-        feature_dim=80,
-        decoding_method="greedy_search",
-        model_type="nemo_transducer",
-        provider=PROVIDER,
-    )
+    try:
+        return sherpa_onnx.OfflineRecognizer.from_transducer(
+            **_model_files(d),
+            tokens=str(d / "tokens.txt"),
+            num_threads=THREADS,
+            sample_rate=16000,
+            feature_dim=80,
+            decoding_method="greedy_search",
+            model_type="nemo_transducer",
+            provider=PROVIDER,
+        )
+    except Exception as e:
+        if PROVIDER == "cuda":
+            print(f"Speech on the graphics card could not start ({e}); using the processor instead.", flush=True)
+            PROVIDER = "cpu"
+            if not os.environ.get("PEAKCUT_ASR_BATCH"):
+                BATCH = 1
+            return sherpa_onnx.OfflineRecognizer.from_transducer(
+                **_model_files(d),
+                tokens=str(d / "tokens.txt"),
+                num_threads=THREADS,
+                sample_rate=16000,
+                feature_dim=80,
+                decoding_method="greedy_search",
+                model_type="nemo_transducer",
+                provider="cpu",
+            )
+        raise
 
 
 def _take(lang: str = fetch_model.DEFAULT, wait: bool = True):
@@ -243,8 +353,7 @@ def _chunks(audio: np.ndarray, lo=12.0, hi=24.0):
         pos = cut
 
 
-BATCH = int(os.environ.get("PEAKCUT_ASR_BATCH", "1"))   # pieces decoded together. Measured: no faster on CPU, since
-# each piece already uses every core, so one at a time (which also keeps the words exactly as before).
+BATCH = int(os.environ.get("PEAKCUT_ASR_BATCH") or ("8" if PROVIDER == "cuda" else "1"))  # pieces decoded together: 8 at a time on a graphics card, 1 on processors
 
 
 ARABIC_MARKS = re.compile(r"[ً-ْٰـ]")    # vowel marks and the stretching line (tatweel)

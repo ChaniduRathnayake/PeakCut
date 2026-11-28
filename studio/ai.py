@@ -343,6 +343,10 @@ def explain(e, about: str = "") -> str:
             or (status and "is not found for api version" in low):
         return f"{service} doesn't know the model \"{name}\". Open the AI page, press Find models and pick one from the list."
     if "429" in text or "quota" in low or "rate limit" in low or "exhausted" in low:
+        if isinstance(e, AIError) and e.daily:
+            return f"{service} says the key has hit its daily limit for \"{name}\". Add a backup model on the AI page, or try again tomorrow."
+        if isinstance(e, AIError) and e.wait:
+            return f"{service} says the key hit its per-minute rate limit (ready again in about {int(round(e.wait))}s). Try again in a moment."
         return f"{service} says the key has hit its limit or has no credit left. Check the account with {service}, or try again later."
     if "connect" in low or "timed out" in low or "timeout" in low or "getaddrinfo" in low or "refused" in low or "nodename" in low or "servname" in low or "nameresolutionerror" in low or "name resolution" in low:
         return f"PeakCut couldn't reach {service}. Check the internet connection" + (" and that Ollama is running." if who == "ollama" else ".")

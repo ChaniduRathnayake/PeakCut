@@ -17,6 +17,7 @@ def check(n, got, want=True):
 
 restarts = []
 asr_worker._restart = lambda why: restarts.append(why)
+asr_worker.fetch_model.ready = lambda *a: True
 c = TestClient(asr_worker.app)
 body = (np.zeros(16000, dtype="<i2")).tobytes()
 H = {"authorization": "Bearer t", "x-lens": "16000"}

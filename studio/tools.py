@@ -13,7 +13,7 @@ from pathlib import Path
 NEEDED = ("ffmpeg", "ffprobe")
 HELP = ("PeakCut needs ffmpeg to work on video, and it isn't installed on this computer yet. "
         + ("Open a terminal and run:  winget install Gyan.FFmpeg" if sys.platform == "win32" else
-           "Run:  brew install ffmpeg" if sys.platform == "darwin" else "Run:  sudo apt install ffmpeg")
+           "Run:  brew install ffmpeg-full" if sys.platform == "darwin" else "Run:  sudo apt install ffmpeg")
         + "  Then close PeakCut and start it again.")
 _seen = {"at": 0.0, "missing": list(NEEDED)}
 
@@ -41,18 +41,32 @@ def _places() -> list:
         if env("USERPROFILE"):
             out += [Path(env("USERPROFILE")) / "scoop" / "shims", Path(env("USERPROFILE")) / "ffmpeg" / "bin"]
     else:
-        out += [Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/snap/bin")]
+        # On a Mac, Homebrew's plain `ffmpeg` leaves out libass (the caption filter); `ffmpeg-full` has it and is
+        # not linked onto PATH by itself, so its folder comes ahead of the regular Homebrew folder.
+        out += [Path("/opt/homebrew/opt/ffmpeg-full/bin"), Path("/usr/local/opt/ffmpeg-full/bin"),
+                Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/snap/bin")]
     return out
 
 
 def setup() -> list:
     """Make ffmpeg and ffprobe reachable for everything PeakCut runs. Returns the ones that could not be found."""
     exe = ".exe" if sys.platform == "win32" else ""
+    places = _places()
+    # A folder chosen with PEAKCUT_FFMPEG_DIR, or Homebrew's caption-capable ffmpeg-full on a Mac, wins even when
+    # another copy of ffmpeg is already on PATH.
+    forced = os.environ.get("PEAKCUT_FFMPEG_DIR")
+    for d in reversed([p for p in places if (forced and p == Path(forced)) or "ffmpeg-full" in str(p)]):
+        try:
+            if all((d / (n + exe)).is_file() for n in NEEDED):
+                parts = [x for x in os.environ.get("PATH", "").split(os.pathsep) if x and x != str(d)]
+                os.environ["PATH"] = os.pathsep.join([str(d), *parts])
+        except OSError:
+            pass
     missing = []
     for name in NEEDED:
         if shutil.which(name):
             continue
-        for d in _places():
+        for d in places:
             try:
                 if (d / (name + exe)).is_file():
                     os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")

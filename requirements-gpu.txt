@@ -1,0 +1,15 @@
+# Optional NVIDIA GPU speech-to-text libraries for Windows and Linux (CUDA 12 + cuDNN 9).
+# Not needed on a Mac, and not needed for GPU video rendering (NVENC works through ffmpeg by itself).
+#
+# Install AFTER requirements.txt:
+#   pip install --upgrade --force-reinstall "sherpa-onnx==2.0.1+cuda12.cudnn9.onnxruntime1.28.2" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
+#   pip install -r requirements-gpu.txt
+#
+# setup.bat runs both lines for you when it sees an NVIDIA graphics card.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
+nvidia-cufft-cu12
+nvidia-curand-cu12
+nvidia-cuda-runtime-cu12
+nvidia-cuda-nvrtc-cu12
+nvidia-nvjitlink-cu12

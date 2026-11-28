@@ -413,7 +413,7 @@ img.av{object-fit:cover}
 .lay-prev .ph::before{content:"";position:absolute;inset:0;background:linear-gradient(160deg,#B4643A,#5E3A2A);filter:blur(3px);opacity:.75}
 .lay-prev .ph i{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:16px;background:linear-gradient(135deg,#FF8B33,#FFB27A)}
 .lay-prev.zoom .ph i{left:-6px;right:-6px;height:24px}
-.lay-prev.crop .ph i,.lay-prev.left .ph i,.lay-prev.right .ph i,.lay-prev.gameplay .ph i{left:0;right:0;top:0;height:100%;transform:none}
+.lay-prev.crop .ph i,.lay-prev.left .ph i,.lay-prev.right .ph i,.lay-prev.gameplay .ph i,.lay-prev.track .ph i{left:0;right:0;top:0;height:100%;transform:none}
 .lay-prev.left .ph i{background:linear-gradient(90deg,#FFB27A,#FF8B33 45%,#5E3A2A)}
 .lay-prev.right .ph i{background:linear-gradient(270deg,#FFB27A,#FF8B33 45%,#5E3A2A)}
 .lay-prev.fit .ph{background:#000}.lay-prev.fit .ph::before{display:none}
@@ -2525,10 +2525,10 @@ function aiCard() {
   const k = S.status.ai; if (!k) return "";
   return `<div class="card ai-home"><h2>AI</h2>
     <div class="ai-big">${k.ready ? esc(k.provider || "Ready") : "Not set up"}</div>
-    <p class="ai-sub">${k.ready ? esc(k.model || "") : "PeakCut needs a working AI key to make clips."}</p>
+    <p class="ai-sub">${k.ready ? esc(k.model || "") : S.status.user?.is_admin ? "Start free in 30 seconds with a Google Gemini key." : "PeakCut needs a working AI key to make clips."}</p>
     <div class="ai-stats"><div><b>${(k.today_calls || 0).toLocaleString()}</b><span>AI calls today</span></div>
       <div><b>${fmtK(k.today_tokens)}</b><span>Tokens today</span></div></div>
-    <div class="row">${!k.ready && S.status.user?.is_admin ? `<button class="btn primary" data-act="go" data-v="usage">${ic("plus")}Add AI key</button>` : ""}<button class="btn" data-act="go" data-v="usage">View usage ${ic("arrowr")}</button></div></div>`;
+    <div class="row">${!k.ready && S.status.user?.is_admin ? `<button class="btn primary" data-act="go" data-v="usage">${ic("plus")}Set up free Gemini key</button>` : ""}<button class="btn" data-act="go" data-v="usage">View usage ${ic("arrowr")}</button></div></div>`;
 }
 const PLAT = {
   youtube: {name: "YouTube", bg: "#FF0000", fg: "#fff", hint: "https://www.youtube.com/@name",
@@ -3605,7 +3605,7 @@ function drawAdd(variant) {
     </div></div>`}</form>`;
   drawAtt(); hqNote();
 }
-const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split"};
+const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split", track:"Follow the speaker"};
 /* The language spoken in the video picks which speech model writes the transcript. Languages other than English
    need their model downloaded once (Settings → Speech models). */
 const LANG_NATIVE = {ar:"العربية"};
@@ -4386,7 +4386,7 @@ const campRules = (c, e) => ({min_len: c.min_len, max_len: c.max_len, max_clips:
 // Where the renderer puts things on a 1080x1920 clip, for a 16:9 stream: the video, the heading and the captions.
 function campGeo(layout) {
   if (layout === "zoom") return {top: 460, h: 1000, hook: 270, cap: 1640};
-  if (layout === "crop") return {top: 0, h: 1920, hook: 300, cap: 1380};
+  if (layout === "crop" || layout === "track") return {top: 0, h: 1920, hook: 300, cap: 1380};
   if (layout === "podcast") return {top: 0, h: 1920, hook: 200, cap: 960};   // two speakers: captions on the line between
   return {top: 656, h: 608, hook: 466, cap: 1444};
 }
@@ -5132,9 +5132,11 @@ function aiFormDraw() {
   const saved = aiSaved() && k.has_key;                       // shown like a PIN: dots, and the last characters
   const keyPh = saved ? "\u2022".repeat(16) + (k.key_hint || "") : "Paste your key";
   const address = pv.id === "custom" || pv.id === "ollama" || pv.id === "lmstudio";
+  const gemQuick = !k.ready && f.provider === "gemini" && !saved ? `<div class="note" style="margin:0 0 14px">${ic("bolt")}<span><b>Quick start (free):</b> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--brand-deep);font-weight:600">1. Create a free Gemini API key ↗</a> · 2. Paste it in <b>Key</b> below · 3. Press <b>Save</b>. PeakCut picks a fast model and a backup model automatically.</span></div>` : "";
   box.innerHTML = `<div class="card ai-key">
     <div class="card-head"><div><h2>AI key</h2><p class="sub">Use your own key. <button type="button" class="ai-link" data-act="aifree">Get a key</button></p></div>
       ${k.ready ? `<span class="pill ok">${ic("check")}Ready</span>` : `<span class="pill warn">Not set up</span>`}</div>
+    ${gemQuick}
     <input type="hidden" id="ai_model" value="">
     <div class="ai-row">
       <div class="f"><span>Service</span><input type="hidden" id="ai_provider" value="${esc(f.provider)}">${aiDrop("provider", pv.label, k.providers.map(x => [x.id, x.label]), f.provider)}</div>
@@ -5153,7 +5155,7 @@ function aiPickDraw() {
     chk.innerHTML = f.busy ? `<span class="spin" style="width:13px;height:13px;border-width:2px"></span>Checking your key…`
       : f.err ? `${ic("warn")}<span>${esc(f.err)}</span>`
       : f.gone ? `${ic("warn")}<span>“${esc(f.gone)}” isn't available to this key any more. Choose a model and press Save.</span>`
-      : f.list?.length ? `${ic("check")}<span>Key works. ${f.list.length} model${f.list.length === 1 ? "" : "s"} you can use.</span>` : "";
+      : f.list?.length ? `${ic("check")}<span>Key works. ${f.list.length} model${f.list.length === 1 ? "" : "s"} you can use${f.backup ? ` · Backup on daily limit: <b>${esc(f.backup)}</b>` : ""}.</span>` : "";
   }
   const typing = f.typing || (pv.id === "custom" && !f.list?.length) || (f.list && !f.list.length);
   box.innerHTML = typing
@@ -5176,8 +5178,11 @@ async function aiFind() {
     f.list = r.models || []; f.gone = "";
     if (f.list.length && !f.typing) {
       if (f.main && !f.list.includes(f.main)) { f.gone = f.main; f.main = ""; }
-      if (!f.main) f.main = f.list[0];
-      if (f.backup && !f.list.includes(f.backup)) f.backup = "";
+      if (!f.main) f.main = f.list.find(m => m === "gemini-2.5-flash") || f.list[0];
+      if (f.backup && (!f.list.includes(f.backup) || f.backup === f.main)) f.backup = "";
+      if (!f.backup && f.provider === "gemini" && f.list.length > 1) {
+        f.backup = f.list.find(m => m !== f.main && m.startsWith("gemini-")) || f.list.find(m => m !== f.main) || "";
+      }
     }
   } catch (e) {
     if (n !== aiFindN) return;
@@ -5339,7 +5344,7 @@ function tplPrev(look, o = {}) {
   const half = at => `<div class="tp9-half ${at}"${vb}>${mov}</div>`;
   const band = look.layout === "podcast" ? half("up") + half("low")
     : g.stack ? `<div class="tp9-band" style="top:${pct(g.top)};height:${pct(g.h)}"${vb}>${mov}</div>`
-    : look.layout === "crop" ? `<div class="tp9-band full"${vb}>${mov}</div>` : `${fill}<div class="tp9-band" style="top:${pct(g.top)};height:${pct(g.h)}"${vb}>${mov}</div>`;
+    : look.layout === "crop" || look.layout === "track" ? `<div class="tp9-band full"${vb}>${mov}</div>` : `${fill}<div class="tp9-band" style="top:${pct(g.top)};height:${pct(g.h)}"${vb}>${mov}</div>`;
   // the cam box: the real cam from the preview video (where it was drawn, else where it was found), else a placeholder;
   // it plays only in the editor (a page of styles shows its first picture, to stay light)
   const m = look.layout === "podcast" ? null : look.cam, sc = look.cam_src || S.tpl.sample_cam, view = sc ? tplInset(sc) : "";
@@ -5519,6 +5524,7 @@ const LAYOUT_PRESETS = [
   ["Zoomed in", {layout: "zoom", cam: null, cam_style: NO_CAM_LOOK}],
   ["Fill the screen", {layout: "crop", cam: null, cam_style: NO_CAM_LOOK}],
   ["Podcast split", {layout: "podcast", cam: null, cam_style: NO_CAM_LOOK}],
+  ["Follow the speaker", {layout: "track", cam: null, cam_style: NO_CAM_LOOK}],
   ["Cam on top", {layout: "crop", cam: {x: 0, y: 0, w: 100, h: 40}, cam_style: NO_CAM_LOOK}],
   ["Cam at the bottom", {layout: "crop", cam: {x: 0, y: 60, w: 100, h: 40}, cam_style: NO_CAM_LOOK}],
   ["Cam in the corner", {layout: "crop", cam: {x: 4, y: 4, w: 44, h: 17}, cam_style: {r: 18, bw: 4, bc: "FFFFFF"}}],
@@ -5634,12 +5640,12 @@ function tplCtl() {
       <div class="tpe-sec"><h4>Size and letters</h4>${range("hook.size", "Size", 60, 160, h.size || 96, v => v < 85 ? "Small" : v < 115 ? "Medium" : "Large")}${toggle("hook.upper", "Capital letters", !!h.upper)}</div>
       <div class="tpe-sec"><h4>Place</h4>${place("hook.y", h.y)}</div>` : ""}`;
   } else {
-    const lay = Object.entries(S.tpl.layouts || {}).map(([k, l]) => tile("layout", k, `${tplPrev({...E.look, layout: k, cam: k === "podcast" ? null : E.look.cam, hook: {...E.look.hook, show: false}, cap: {...c, y: null}}, {mini: true})}<em>${esc(l)}</em>`, E.look.layout === k)).join("");
+    const lay = Object.entries(S.tpl.layouts || {}).map(([k, l]) => tile("layout", k, `${tplPrev({...E.look, layout: k, cam: k === "podcast" || k === "track" ? null : E.look.cam, hook: {...E.look.hook, show: false}, cap: {...c, y: null}}, {mini: true})}<em>${esc(l)}</em>`, E.look.layout === k)).join("");
     const pod = E.look.layout === "podcast";
     E.look.cam_style ||= {r: 0, bw: 0, bc: "FFFFFF"};
     const m = E.look.cam, at = (k, l, v) => `<button type="button" class="btn sm${m && JSON.stringify(m) === JSON.stringify(v) ? " primary" : ""}" data-act="tplcam" data-k="${k}">${l}</button>`;
     const pre = presets(LAYOUT_PRESETS, E.look, v => ({...E.look, ...v, hook: {...E.look.hook, show: false}}));
-    box.innerHTML = `${pre}<div class="tpe-sec"><h4>Video</h4><div class="tpe-lays">${lay}</div>${m && tplGeo(E.look).stack ? `<p class="tpe-note">The cam fills the full width, so the game fills the rest of the screen.</p>` : ""}${pod ? `<p class="tpe-note">For podcasts: two people on screen are shown one above the other, one person fills the screen. It switches by itself with the camera.</p>` : ""}</div>
+    box.innerHTML = `${pre}<div class="tpe-sec"><h4>Video</h4><div class="tpe-lays">${lay}</div>${m && tplGeo(E.look).stack ? `<p class="tpe-note">The cam fills the full width, so the game fills the rest of the screen.</p>` : ""}${pod ? `<p class="tpe-note">For podcasts: two people on screen are shown one above the other, one person fills the screen. It switches by itself with the camera.</p>` : ""}${E.look.layout === "track" ? `<p class="tpe-note">Fills the screen and moves with the speaker's face, like a camera following them. If nobody is seen, the whole frame is shown over a blurred fill.</p>` : ""}</div>
       ${pod ? "" : `<div class="tpe-sec"><h4>Streamer cam</h4>${m ? `<p class="tpe-note">Your streamer's camera goes in this box. Drag it to move it, pull its corner to resize it.</p>
         <div class="tpe-cam">${at("top", "Top half", CAM_AT.top)}${at("bottom", "Bottom half", CAM_AT.bottom)}${at("corner", "Corner", CAM_AT.corner)}<span class="grow"></span><button type="button" class="btn sm ghost" data-act="tplcam" data-k="off">${ic("trash")}Remove</button></div>
         ${range("cam_style.r", "Rounded corners", 0, 50, E.look.cam_style.r, v => Number(v) >= 50 ? "Round" : Number(v) ? v + "%" : "None")}
@@ -5661,7 +5667,7 @@ function tplSet(path, v) {
 document.addEventListener("click", e => {
   const b = e.target.closest("#tpectl [data-tf]"); if (!b || !S.tplEdit) return;
   const v = b.dataset.v, path = b.dataset.tf;
-  if (path === "layout" && v === "podcast") S.tplEdit.look.cam = null;
+  if (path === "layout" && (v === "podcast" || v === "track")) S.tplEdit.look.cam = null;
   tplSet(path, path === "cap.per" ? Number(v) : v); tplCtl();
 });
 document.addEventListener("input", e => {
@@ -5900,13 +5906,16 @@ async function drawSettings() {
         <p class="help" style="margin-top:8px">${u.can ? "When it's on, a new version is installed by itself while nothing is recording or being made, and PeakCut restarts. Off by default." : esc(u.why)}</p></section>`;
     }
     if (tab === "speech") {
-      const r = await api("/api/speech");
+      const r = await api("/api/speech"), hw = r.hardware || {};
+      const gpuNote = hw.speech?.gpu_found && !hw.speech?.cuda_lib ? `<p class="sub" style="margin-top:8px">An NVIDIA graphics card was found, with the processor speech library installed. Re-run <code>setup.bat</code> (or see <code>requirements-gpu.txt</code>) to switch speech-to-text onto the graphics card.</p>` : "";
+      const hwSec = hw.video || hw.speech ? `<section class="set-sec" style="margin-top:28px"><h2>Hardware acceleration</h2><p class="help">PeakCut uses your Mac or PC graphics chip automatically when available, and falls back to the processor if anything fails.</p>
+        <dl class="kv">${hw.video ? `<div><dt>Video rendering</dt><dd>${esc(hw.video.label)}</dd></div>` : ""}${hw.speech ? `<div><dt>Speech to text</dt><dd>${esc(hw.speech.label)}</dd></div>` : ""}</dl>${gpuNote}</section>` : "";
       body.innerHTML = `<section class="set-sec"><h2>Speech models</h2><p class="help">PeakCut writes down what is said in a video with a speech model that runs on this computer, one per language. English is always here. Add another language to clip videos spoken in it, then choose that language when adding a video, or on a creator's Setup.</p>
         <div class="speech-list">${r.models.map(m => `<div class="speech-row"><div class="speech-info"><b>${esc(langName(m.lang))}</b><span class="sub">${esc(m.size_mb)} MB · ${esc(m.credit)}</span>
             ${m.state === "downloading" ? `<div class="bar"><i style="width:${m.percent}%"></i></div>` : ""}${m.error && m.state === "missing" ? `<span class="sub" style="color:var(--bad)">The last download failed. Check the internet connection and try again.</span>` : ""}</div>
           <div class="row">${m.state === "ready" ? `<span class="pill ok">${ic("check")}Ready</span>${m.default ? "" : `<button class="btn sm ghost" data-act="speechdel" data-v="${esc(m.lang)}">${ic("trash")}Remove</button>`}`
             : m.state === "downloading" ? `<span class="pill">Downloading ${esc(m.percent)}%</span>`
-            : `<button class="btn sm" data-act="speechget" data-v="${esc(m.lang)}">${ic("down")}Download</button>`}</div></div>`).join("")}</div></section>`;
+            : `<button class="btn sm" data-act="speechget" data-v="${esc(m.lang)}">${ic("down")}Download</button>`}</div></div>`).join("")}</div></section>${hwSec}`;
       clearTimeout(S.speechTimer);
       if (r.models.some(m => m.state === "downloading")) S.speechTimer = setTimeout(() => { if (S.stab === "speech" && $("#sform")) drawSettings(); }, 1500);
       else if (S.speechTimer) { S.speechTimer = null; S.status = await api("/api/status"); }

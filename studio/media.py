@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import config
+from . import config, tools as _tools  # noqa: F401 - ensures ffmpeg/ffmpeg-full is on PATH before any media call
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

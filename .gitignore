@@ -21,6 +21,8 @@ CLAUDE.local.md
 .vscode/
 .idea/
 *.bat
+!setup.bat
+!start.bat
 Thumbs.db
 .DS_Store
 

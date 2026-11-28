@@ -23,13 +23,28 @@ creator's live stream and clip the highlights while the stream is still running.
 
 ## Quick start
 
-You need Python 3.10 or newer and `ffmpeg`. On Windows: `winget install Gyan.FFmpeg`. On a Mac: `brew install ffmpeg`.
-On Linux: `sudo apt install ffmpeg`. PeakCut finds it by itself and tells you in the dashboard if it is missing.
-
 Put PeakCut in a short folder that stays put: `C:\peakcut` on Windows, `~/peakcut` on a Mac or Linux. Not inside a
 temporary folder or an AI assistant's workspace: those get cleaned up, and on Windows a folder that deep stops the
 speech model from loading (Windows can't open files whose full path is over 260 characters). If an AI assistant
 installs it for you, it should ask you where to put it first ([AGENTS.md](AGENTS.md) tells it to).
+
+### One-click setup (Mac and Windows)
+
+- **Windows:** `git clone <this repository> C:\peakcut`, open `C:\peakcut`, and double-click **`setup.bat`** once
+  (installs `ffmpeg` and Python if needed, sets up `.venv`, offers NVIDIA GPU speech acceleration when an NVIDIA card
+  is present, and downloads the English speech model). After that, double-click **`start.bat`** any time.
+- **Mac:** `git clone <this repository> ~/peakcut`, open `~/peakcut`, and double-click **`setup.command`** once
+  (uses Homebrew to install `ffmpeg-full` and Python 3.12 if needed, sets up `.venv`, and downloads the English speech
+  model). After that, double-click **`start.command`** any time.
+
+Video rendering uses your graphics chip automatically (**Apple VideoToolbox** on a Mac, **NVIDIA NVENC** / **AMD AMF** /
+**Intel Quick Sync** on Windows and Linux) and falls back to the processor if needed.
+
+### Manual setup
+
+You need Python 3.10 or newer and `ffmpeg`. On Windows: `winget install Gyan.FFmpeg`. On a Mac:
+`brew install ffmpeg-full` (includes `libass` for animated captions). On Linux: `sudo apt install ffmpeg`. PeakCut
+finds it by itself and tells you in the dashboard if it is missing.
 
 On Windows:
 

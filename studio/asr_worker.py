@@ -50,7 +50,7 @@ def _card_share():
     """Share of the card's memory in use (0 to 1), or None if it can't be read."""
     try:
         import ctypes
-        nv = ctypes.CDLL("libnvidia-ml.so.1")
+        nv = ctypes.CDLL("nvml.dll" if os.name == "nt" else "libnvidia-ml.so.1")
         if nv.nvmlInit_v2() != 0:
             return None
         h = ctypes.c_void_p()

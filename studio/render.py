@@ -1,12 +1,14 @@
 """Turns a time range into a vertical clip: 9:16 layout, bouncy word captions, hook title, cover."""
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import traceback
 from pathlib import Path
 
-from . import config, roman, split, templates
+from . import config, reframe, roman, split, templates
 from .media import NO_WINDOW, run
 
 W, H = config.OUT_W, config.OUT_H
@@ -167,8 +169,9 @@ LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fil
            "left": "Fill the screen, keep the left side", "right": "Fill the screen, keep the right side",
            "fit": "Full frame on black", "split": "Split screen: left half on top, right half below (two people)",
            "gameplay": "Gameplay fills the screen, facecam in the corner",
-           "podcast": "Podcast split screen: two people one above the other, one full screen, switching with the camera"}
-_FILLS = ("crop", "left", "right", "gameplay")      # layouts where the picture covers the whole frame
+           "podcast": "Podcast split screen: two people one above the other, one full screen, switching with the camera",
+           "track": "Fill the screen, follow the speaker (the picture moves with their face)"}
+_FILLS = ("crop", "left", "right", "gameplay", "track")      # layouts where the picture covers the whole frame
 
 
 def _ts(t):
@@ -520,7 +523,7 @@ def _filter(layout, fg_h, facecam=None):
                     f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={PIP_W}:{pip_h},setsar=1[p];"
                     f"[b][p]overlay={W - PIP_W - PIP_MARGIN}:{PIP_MARGIN}[v0];")
     fill = f"[0:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
-    if layout == "crop" or (layout == "gameplay" and not facecam):
+    if layout in ("crop", "track") or (layout == "gameplay" and not facecam):   # track without a plan: the middle
         return fill + ",setsar=1[v0];"
     if layout == "left":
         return fill + ":0:0,setsar=1[v0];"
@@ -666,8 +669,59 @@ def _logo(logo, n):
             LOGO_AT.get(logo.get("pos"), LOGO_AT["tl"]))
 
 
-_qsv_ok = None
 RENDER_SECONDS = 600      # one clip's video encode; far beyond normal, so a frozen encoder is stopped, not waited on
+
+# ---------------------------------------------------------------- the video encoder
+# The graphics chip makes clips several times faster than the processor: Apple's VideoToolbox on a Mac, NVIDIA's
+# NVENC, AMD's AMF or Intel's Quick Sync on Windows and Linux. Each is tried in turn, best first; the processor
+# (x264) is always last, so a clip never fails because of the chip. A chip that fails while the processor then
+# works is not tried again until PeakCut restarts. PEAKCUT_ENCODER=x264 (or nvenc, videotoolbox, amf, qsv) forces one.
+ENCODERS = {
+    "videotoolbox": ("Apple graphics chip (VideoToolbox)",
+                     ["-pix_fmt", "yuv420p", "-c:v", "h264_videotoolbox", "-q:v", "62", "-allow_sw", "1"]),
+    "nvenc": ("NVIDIA graphics card (NVENC)",
+              ["-pix_fmt", "yuv420p", "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "21",
+               "-b:v", "0"]),
+    "amf": ("AMD graphics (AMF)", ["-pix_fmt", "yuv420p", "-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp",
+                                    "-qp_i", "21", "-qp_p", "23"]),
+    "qsv": ("Intel graphics (Quick Sync)", ["-pix_fmt", "nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]),
+    "x264": ("Processor (x264)", ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]),
+}
+_enc_bad: set = set()      # chips that failed while the processor worked: skipped from now on
+_enc_used = {"name": ""}   # the encoder the last clip was made with, for the Settings page
+
+
+def encoder_chain(platform: str = None) -> list:
+    """The encoders to try for this computer, best first. Always ends with the processor."""
+    forced = (os.environ.get("PEAKCUT_ENCODER") or "").strip().lower()
+    if forced in ENCODERS:
+        return [forced] if forced == "x264" else [forced, "x264"]
+    platform = platform or sys.platform
+    order = ["videotoolbox"] if platform == "darwin" else ["nvenc", "amf", "qsv"]
+    return [e for e in order if e not in _enc_bad] + ["x264"]
+
+
+def encoder_status() -> dict:
+    """What the Settings page shows: the encoder in use (or the one that will be tried first)."""
+    name = _enc_used["name"] or encoder_chain()[0]
+    return {"name": name, "label": ENCODERS[name][0], "tried": bool(_enc_used["name"])}
+
+
+def encode(before: list, after: list, out: str, cwd=None, timeout=RENDER_SECONDS) -> str:
+    """Run `ffmpeg <before> <encoder args> <after> <out>` with the best encoder that works. Returns its name.
+    Raises RuntimeError with ffmpeg's last words when even the processor fails."""
+    failed, err = [], ""
+    for name in encoder_chain():
+        p = subprocess.run(before + ENCODERS[name][1] + after + [out], cwd=cwd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=timeout)
+        if p.returncode == 0:
+            if name == "x264":          # the processor worked, so the chips before it are what failed
+                _enc_bad.update(failed)
+            _enc_used["name"] = name
+            return name
+        failed.append(name)
+        err = (p.stderr or "")[-1200:]
+    raise RuntimeError(f"Render failed: {err}")
 
 
 def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, src_w: int, src_h: int, extras: dict = None) -> dict:
@@ -684,7 +738,7 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         gw, gh = min(_even(src_w * gs["w"]), src_w - gx), min(_even(src_h * gs["h"]), src_h - gy)
         crop = f"crop={gw}:{gh}:{gx}:{gy},"
     seen_w, seen_h = (gw, gh) if gs else (src_w, src_h)
-    want, podcast = look["layout"], None
+    want, podcast, track = look["layout"], None, None
     if want == "podcast":                 # who is on screen, shot by shot (studio/split.py)
         try:
             podcast = split.plan(src, start, end, seen_w, seen_h, crop)
@@ -692,10 +746,17 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
             traceback.print_exc()
         if not podcast:
             want = "blur"
+    elif want == "track":                 # follow the speaker's face (studio/reframe.py)
+        try:
+            track = reframe.plan(src, start, end, seen_w, seen_h, crop)
+        except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
+            traceback.print_exc()
+        if not track:
+            want = "blur"
     layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
     if podcast:
         layout, hook_y, cap_y = "podcast", 200, H // 2
-    cam = None if podcast else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
+    cam = None if podcast or track else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
     # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
     # and the heading just below it. With a style's own cam box, that box is used instead.
     face = clip.get("facecam") if layout == "gameplay" and not cam and not gs else None
@@ -724,7 +785,7 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         # The title and description are also written into the file itself, for any place that reads them from it.
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
         got = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, look, cam, crop, face, info, extras, meta,
-                         picture=split.graph(podcast, crop) if podcast else "")
+                         picture=split.graph(podcast, crop) if podcast else reframe.graph(track, crop) if track else "")
         return dict(got, layout=layout)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -732,7 +793,6 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
 
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, look, cam, crop, face,
                info, extras, meta, picture="") -> dict:
-    global _qsv_ok
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
     (work / "f").mkdir()
     for f in config.FONTS_DIR.glob("*.ttf"):
@@ -769,25 +829,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
     for k, v in (meta or {}).items():
         if v:
             base += ["-metadata", f"{k}={v}"]
-    base += ["-movflags", "+faststart", "-pix_fmt"]
-    encoders = []
-    if _qsv_ok is not False:
-        encoders.append(("qsv", ["nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]))
-    encoders.append(("x264", ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]))
-    err, ok = None, False
-    for label, enc in encoders:
-        p = subprocess.run(base + enc + [f"{name}.mp4"], cwd=work, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
-        if p.returncode == 0:
-            if label == "qsv":
-                _qsv_ok = True
-            ok = True
-            break
-        err = p.stderr[-1200:]
-        if label == "qsv":
-            _qsv_ok = False
-    if not ok:
-        raise RuntimeError(f"Render failed: {err}")
+    encode(base, ["-movflags", "+faststart"], f"{name}.mp4", cwd=work)
     cover_t = min(1.2, (end - start) / 2)
     run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", "-i", f"{name}.mp4", "-frames:v", "1",
          "-q:v", "3", f"{name}.jpg"], cwd=work)
