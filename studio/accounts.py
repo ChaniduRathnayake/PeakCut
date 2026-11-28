@@ -28,12 +28,16 @@ SETTING_DEFAULTS = {"discord_webhook": "", "telegram_token": "", "telegram_chat"
 
 YT_SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 IG = "https://graph.instagram.com"
-FB = "https://graph.facebook.com/v21.0"      # Instagram through Facebook login lives here
+FB = "https://graph.facebook.com/v21.0"      # Instagram through Facebook login and Facebook Pages live here
 IG_UPLOAD = "https://rupload.facebook.com/ig-api-upload/v21.0"
+FB_UPLOAD = "https://rupload.facebook.com/video-upload/v21.0"
 IG_SCOPES = "instagram_business_basic,instagram_business_content_publish"
+FB_SCOPES = "pages_show_list,pages_read_engagement,pages_manage_posts,business_management"
 TT = "https://open.tiktokapis.com/v2"
 TT_SCOPES = "user.info.basic,video.publish"
-PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}
+X_API = "https://api.x.com/2"
+X_SCOPES = "tweet.read tweet.write users.read media.write offline.access"
+PLATFORM_NAMES = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok", "facebook": "Facebook", "x": "X"}
 
 
 def _dir() -> Path:
@@ -71,8 +75,10 @@ def _write(name, data):
 # name -> (what the platform calls the id, what it calls the secret, .env names for both)
 APPS = {"google": ("Client ID", "Client secret", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
         "instagram": ("Instagram app ID", "Instagram app secret", "PEAKCUT_IG_APP_ID", "PEAKCUT_IG_APP_SECRET"),
-        "tiktok": ("Client key", "Client secret", "PEAKCUT_TIKTOK_CLIENT_KEY", "PEAKCUT_TIKTOK_CLIENT_SECRET")}
-APP_FOR = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok"}
+        "tiktok": ("Client key", "Client secret", "PEAKCUT_TIKTOK_CLIENT_KEY", "PEAKCUT_TIKTOK_CLIENT_SECRET"),
+        "facebook": ("Meta app ID", "Meta app secret", "PEAKCUT_FB_APP_ID", "PEAKCUT_FB_APP_SECRET"),
+        "x": ("Client ID", "Client secret", "PEAKCUT_X_CLIENT_ID", "PEAKCUT_X_CLIENT_SECRET")}
+APP_FOR = {"youtube": "google", "instagram": "instagram", "tiktok": "tiktok", "facebook": "facebook", "x": "x"}
 _apps_seen = {"at": None, "data": {}}
 
 
@@ -175,18 +181,19 @@ def save_app(platform: str, cid: str, secret: str, config_id=None, opened=None) 
     return apps_public()
 
 
-def _new_state(platform: str) -> str:
+def _new_state(platform: str, verifier: str = "") -> str:
     state = secrets.token_urlsafe(16)
     for k in [k for k, v in list(_states.items()) if time.time() - v[1] > 900]:
         _states.pop(k, None)
-    _states[state] = (ctx.uid(), time.time(), platform)
+    _states[state] = (ctx.uid(), time.time(), platform, verifier)
     return state
 
 
-def _take_state(state: str, platform: str):
+def _take_state(state: str, platform: str) -> str:
     got = _states.pop(state or "", None)
     if not got or got[0] != ctx.uid() or got[2] != platform or time.time() - got[1] > 900:
         raise ValueError("This sign-in has expired. Press Connect again.")
+    return got[3] if len(got) > 3 else ""
 
 
 def connect_url(platform: str) -> str:
@@ -196,11 +203,22 @@ def connect_url(platform: str) -> str:
     if not can_connect(platform):
         raise ValueError(f"Connecting {PLATFORM_NAMES[platform]} isn't set up on this server yet.")
     cid, _ = app_keys(APP_FOR[platform])
-    state, redirect = _new_state(platform), redirect_for(platform)
+    redirect = redirect_for(platform)
+    if platform == "x":
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        state = _new_state(platform, verifier)
+        return "https://x.com/i/oauth2/authorize?" + urlencode({
+            "response_type": "code", "client_id": cid, "redirect_uri": redirect, "scope": X_SCOPES,
+            "state": state, "code_challenge": challenge, "code_challenge_method": "S256"})
+    state = _new_state(platform)
     if platform == "youtube":
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
             "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": YT_SCOPES,
             "access_type": "offline", "prompt": "consent", "state": state})
+    if platform == "facebook":
+        return "https://www.facebook.com/v21.0/dialog/oauth?" + urlencode({
+            "client_id": cid, "redirect_uri": redirect, "response_type": "code", "scope": FB_SCOPES, "state": state})
     if platform == "instagram" and ig_config():
         # exactly the login link Meta's dashboard gives for an "Instagram Login Compatible" configuration: the page
         # leads with "Continue with Instagram", so people sign in with Instagram, not a Facebook account
@@ -215,11 +233,14 @@ def connect_url(platform: str) -> str:
 
 
 def connect_finish(platform: str, code: str, state: str) -> dict:
-    _take_state(state, platform)
+    verifier = _take_state(state, platform)
     code = (code or "").split("#")[0]           # Instagram adds "#_" to the code
     if not code:
         raise ValueError("The platform did not send a sign-in code. Try again.")
-    return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish}[platform](code)
+    if platform == "x":
+        return _x_finish(code, verifier)
+    return {"youtube": _youtube_finish, "instagram": _instagram_finish, "tiktok": _tiktok_finish,
+            "facebook": _facebook_finish}[platform](code)
 
 
 # ------------------------------------------------------------------ links the platforms can fetch a clip from
@@ -554,8 +575,16 @@ def meta_user(signed_request: str) -> str:
     it was signed with this app's secret. Raises ValueError if it was not."""
     try:
         sig, payload = (signed_request or "").split(".", 1)
-        want = base64.urlsafe_b64encode(hmac.new(app_keys("instagram")[1].encode(), payload.encode(), hashlib.sha256).digest()).rstrip(b"=")
-        if not hmac.compare_digest(sig.encode(), want):
+        secrets_to_try = [s for s in (app_keys("instagram")[1], app_keys("facebook")[1]) if s]
+        if not secrets_to_try:
+            raise ValueError
+        matched = False
+        for sec in secrets_to_try:
+            want = base64.urlsafe_b64encode(hmac.new(sec.encode(), payload.encode(), hashlib.sha256).digest()).rstrip(b"=")
+            if hmac.compare_digest(sig.encode(), want):
+                matched = True
+                break
+        if not matched:
             raise ValueError
         data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         return str(data["user_id"])
@@ -564,7 +593,7 @@ def meta_user(signed_request: str) -> str:
 
 
 def forget_facebook_user(fb_user: str) -> int:
-    """Remove every Instagram account connected by this Facebook person, for whoever in PeakCut connected it."""
+    """Remove every Instagram or Facebook Page account connected by this Facebook person."""
     if not fb_user:
         return 0
     n = 0
@@ -575,7 +604,7 @@ def forget_facebook_user(fb_user: str) -> int:
             items = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        keep = [a for a in items if not (a.get("platform") == "instagram" and a.get("fb_user") == fb_user)]
+        keep = [a for a in items if not (a.get("platform") in ("instagram", "facebook") and a.get("fb_user") == fb_user)]
         if len(keep) != len(items):
             with _lock:
                 f.write_text(json.dumps(keep, indent=1), encoding="utf-8")
@@ -808,3 +837,170 @@ def tiktok_upload(acc, path: Path, caption: str, privacy: str = "public"):
         acc["detail"] = "Posts are private until this server's TikTok app is reviewed"
         _put(acc)
     return str(ids[0]) if ids else box["publish_id"], url
+
+
+# ------------------------------------------------------------------ Facebook Pages (3-step Reels publishing API)
+def _facebook_finish(code: str) -> dict:
+    """Connect every Facebook Page the user shared, keeping each Page's own long-lived token."""
+    cid, secret = app_keys("facebook")
+    tok = _check(httpx.get(f"{FB}/oauth/access_token", params={
+        "client_id": cid, "client_secret": secret, "redirect_uri": redirect_for("facebook"), "code": code}, timeout=30),
+        "Facebook sign-in").json()
+    try:
+        user_token = _fb_long(tok["access_token"], cid, secret)
+    except Exception:  # noqa: BLE001
+        user_token = tok["access_token"]
+    fb_user = ""
+    try:
+        me = httpx.get(f"{FB}/me", params={"fields": "id", "access_token": user_token}, timeout=20)
+        if me.status_code < 400:
+            fb_user = str((me.json() or {}).get("id") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    pages = _check(httpx.get(f"{FB}/me/accounts", params={
+        "fields": "id,name,access_token,category", "limit": 100, "access_token": user_token}, timeout=30),
+        "Reading your Facebook Pages").json().get("data", []) or []
+    pages = [p for p in pages if p.get("id") and p.get("access_token")]
+    if not pages:
+        raise ValueError("No Facebook Page was shared. Facebook only allows apps to post to Pages (not personal profiles): "
+                         "create a Page on Facebook, or tick your Page when Meta asks, and connect again.")
+    first = None
+    for p in pages[:15]:
+        acc = {"id": f"fb_{p['id']}", "platform": "facebook", "name": str(p.get("name") or p["id"]), "added": time.time(),
+               "page_id": str(p["id"]), "token": p["access_token"], "user_token": user_token, "token_time": time.time(),
+               "fb_user": fb_user, "detail": str(p.get("category") or "Facebook Page")}
+        _put(acc)
+        first = first or acc
+    return first
+
+
+def facebook_upload(acc, path: Path, description: str):
+    """Publish a vertical clip as a Facebook Reel using Meta's 3-step Reels upload API (start -> binary upload -> finish)."""
+    pid, token = acc["page_id"], acc["token"]
+    size = path.stat().st_size
+    start = _check(httpx.post(f"{FB}/{pid}/video_reels", data={"upload_phase": "start", "access_token": token}, timeout=60),
+                   "Starting the Facebook Reel upload").json()
+    vid = str(start["video_id"])
+    upload_url = start.get("upload_url") or f"{FB_UPLOAD}/{vid}"
+    with path.open("rb") as f:
+        _check(httpx.post(upload_url, content=f.read(),
+                          headers={"Authorization": f"OAuth {token}", "offset": "0", "file_size": str(size)}, timeout=900),
+               "Uploading video to Facebook")
+    _check(httpx.post(f"{FB}/{pid}/video_reels", data={
+        "upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED",
+        "description": description[:2200], "access_token": token}, timeout=90),
+        "Publishing the Facebook Reel")
+    link = f"https://www.facebook.com/reel/{vid}"
+    for _ in range(90):
+        r = httpx.get(f"{FB}/{vid}", params={"fields": "status,permalink_url", "access_token": token}, timeout=30)
+        if r.status_code >= 400:
+            break
+        info = r.json() or {}
+        if info.get("permalink_url"):
+            p_url = str(info["permalink_url"])
+            link = p_url if p_url.startswith("http") else "https://www.facebook.com" + p_url
+        st = info.get("status") or {}
+        vstat = str(st.get("video_status") or "").lower()
+        pub_phase = str((st.get("publishing_phase") or {}).get("status") or "").lower()
+        if vstat in ("ready", "published") or pub_phase == "complete":
+            break
+        if vstat == "error" or pub_phase == "error":
+            raise RuntimeError(f"Facebook rejected the Reel: {(st.get('processing_phase') or {}).get('error') or vstat}")
+        time.sleep(5)
+    return vid, link
+
+
+def facebook_views(acc, video_id: str):
+    r = httpx.get(f"{FB}/{video_id}/video_insights", params={"metric": "total_video_views", "access_token": acc["token"]}, timeout=30)
+    if r.status_code != 200:
+        return None
+    data = r.json().get("data", [])
+    return int(data[0]["values"][0]["value"]) if data and data[0].get("values") else None
+
+
+# ------------------------------------------------------------------ X / Twitter (OAuth 2.0 PKCE + v2 chunked media & tweet)
+def _x_basic_auth() -> dict:
+    cid, secret = app_keys("x")
+    raw = base64.b64encode(f"{cid}:{secret}".encode()).decode()
+    return {"Authorization": f"Basic {raw}", "Content-Type": "application/x-www-form-urlencoded"}
+
+
+def _x_finish(code: str, verifier: str) -> dict:
+    cid, _ = app_keys("x")
+    tok = _check(httpx.post(f"{X_API}/oauth2/token", data={
+        "code": code, "grant_type": "authorization_code", "client_id": cid,
+        "redirect_uri": redirect_for("x"), "code_verifier": verifier}, headers=_x_basic_auth(), timeout=30),
+        "X sign-in").json()
+    if "tweet.write" not in str(tok.get("scope", "tweet.write")):
+        raise ValueError("PeakCut needs permission to post on X. Connect again and allow read and write access.")
+    me = _check(httpx.get(f"{X_API}/users/me", headers={"Authorization": f"Bearer {tok['access_token']}"}, timeout=30),
+                "Reading the X account").json().get("data") or {}
+    if not me.get("id"):
+        raise ValueError("Could not read your X profile. Try connecting again.")
+    uname = str(me.get("username") or me["id"])
+    acc = {"id": f"x_{me['id']}", "platform": "x", "name": "@" + uname, "username": uname, "user_id": str(me["id"]),
+           "added": time.time(), "access_token": tok["access_token"], "refresh_token": tok.get("refresh_token", ""),
+           "expires": time.time() + int(tok.get("expires_in", 7200)) - 120, "detail": str(me.get("name") or "")}
+    _put(acc)
+    return acc
+
+
+def _x_token(acc) -> str:
+    if acc.get("expires", 0) > time.time() or not acc.get("refresh_token"):
+        return acc["access_token"]
+    cid, _ = app_keys("x")
+    tok = _check(httpx.post(f"{X_API}/oauth2/token", data={
+        "grant_type": "refresh_token", "refresh_token": acc["refresh_token"], "client_id": cid},
+        headers=_x_basic_auth(), timeout=30), "Refreshing the X sign-in").json()
+    acc.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token", acc["refresh_token"]),
+               expires=time.time() + int(tok.get("expires_in", 7200)) - 120)
+    _put(acc)
+    return acc["access_token"]
+
+
+X_CHUNK = 5_000_000   # 5 MB per segment on X API v2 chunked media upload
+
+
+def x_upload(acc, path: Path, caption: str):
+    """Upload MP4 video in 5 MB chunks via X API v2 `/2/media/upload` and publish the post via `/2/tweets`."""
+    token = _x_token(acc)
+    auth = {"Authorization": f"Bearer {token}"}
+    size = path.stat().st_size
+    init = _check(httpx.post(f"{X_API}/media/upload/initialize", json={
+        "media_category": "tweet_video", "media_type": "video/mp4", "total_bytes": size},
+        headers=auth, timeout=60), "Starting the X video upload").json()
+    mid = str((init.get("data") or init).get("id"))
+    with path.open("rb") as f:
+        seg = 0
+        while True:
+            part = f.read(X_CHUNK)
+            if not part:
+                break
+            _check(httpx.post(f"{X_API}/media/upload/{mid}/append", data={"segment_index": str(seg)},
+                              files={"media": ("clip.mp4", part, "video/mp4")}, headers=auth, timeout=600),
+                   "Uploading video chunk to X")
+            seg += 1
+    fin = _check(httpx.post(f"{X_API}/media/upload/{mid}/finalize", headers=auth, timeout=60),
+                 "Finishing the X video upload").json()
+    proc = (fin.get("data") or fin).get("processing_info") or {}
+    for _ in range(120):
+        state = str(proc.get("state") or "succeeded").lower()
+        if state == "succeeded":
+            break
+        if state == "failed":
+            err = (proc.get("error") or {}).get("message") or "processing failed"
+            raise RuntimeError(f"X rejected the video: {err}")
+        time.sleep(min(10, max(1, int(proc.get("check_after_secs") or 4))))
+        st = _check(httpx.get(f"{X_API}/media/upload", params={"command": "STATUS", "media_id": mid},
+                              headers=auth, timeout=30), "Checking X video processing").json()
+        proc = (st.get("data") or st).get("processing_info") or {}
+    else:
+        raise RuntimeError("X took too long to process the video.")
+    text = (caption or "").strip()
+    if len(text) > 280:
+        text = text[:279].rstrip() + "…"
+    tw = _check(httpx.post(f"{X_API}/tweets", json={"text": text, "media": {"media_ids": [mid]}},
+                           headers=auth, timeout=60), "Posting to X").json()
+    tid = str((tw.get("data") or tw)["id"])
+    uname = acc.get("username") or acc.get("name", "").lstrip("@") or "i"
+    return tid, f"https://x.com/{uname}/status/{tid}"

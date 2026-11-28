@@ -100,7 +100,7 @@ def enqueue(job, clip, account_ids, now=False, at=None, day=None, gap_min=None, 
                 used = sum(1 for p in _mine() if p["status"] in OPEN + ("posted",) and p.get("platform") == plat
                            and d0 <= (p.get("posted_at") or p["due_at"]) < d0 + 86400)
                 if used + n > dcap:
-                    name = {"youtube": "YouTube", "instagram": "Instagram", "tiktok": "TikTok"}.get(plat, plat)
+                    name = accounts.PLATFORM_NAMES.get(plat, plat)
                     raise ValueError(f"{name} already has {used} of {dcap} posts on this day. Pick another day for {name}.")
         for aid in account_ids:
             acc = accounts.get(aid)
@@ -191,6 +191,10 @@ def _post(p):
             rid, url = accounts.instagram_upload(acc, path, f"{title}\n\n{cap}", job["id"])
         elif acc["platform"] == "tiktok":
             rid, url = accounts.tiktok_upload(acc, path, f"{title}\n\n{cap}", creator["privacy"])
+        elif acc["platform"] == "facebook":
+            rid, url = accounts.facebook_upload(acc, path, f"{title}\n\n{cap}")
+        elif acc["platform"] == "x":
+            rid, url = accounts.x_upload(acc, path, f"{title}\n\n{cap}" if cap else title)
         else:
             raise RuntimeError("That kind of account is no longer supported.")
         if acc["platform"] == "youtube":
@@ -356,9 +360,9 @@ def _stats_for(recent):
                 if p["account"] == aid and p["remote_id"] in views:
                     p["views"] = views[p["remote_id"]]
     for p in recent:
-        acc = accounts.get(p["account"]) if p["platform"] == "instagram" else None
+        acc = accounts.get(p["account"]) if p["platform"] in ("instagram", "facebook") else None
         if acc:
-            v = accounts.instagram_views(acc, p["remote_id"])
+            v = accounts.instagram_views(acc, p["remote_id"]) if p["platform"] == "instagram" else accounts.facebook_views(acc, p["remote_id"])
             if v is not None:
                 p["views"] = v
 
