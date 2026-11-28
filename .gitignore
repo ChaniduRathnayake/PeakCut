@@ -25,6 +25,8 @@ CLAUDE.local.md
 !start.bat
 !Launcher.bat
 PeakCut.app/
+PeakCut.exe
+*.lnk
 Thumbs.db
 .DS_Store
 

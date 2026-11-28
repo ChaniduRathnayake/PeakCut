@@ -185,6 +185,17 @@ check("launcher.build_mac_app creates a valid PeakCut.app bundle with Info.plist
       ((bundle / "Contents" / "Info.plist").is_file(), os.access(bundle / "Contents" / "MacOS" / "PeakCut", os.X_OK),
        (config.ROOT / "web" / "brand" / "app-icon.png").is_file(), icns_ok),
       (True, True, True, True))
+check("Windows launcher C# stub and peakcut.ico are ready for csc.exe / shortcut compilation",
+      ("pythonw.exe" in launcher._WIN_LAUNCHER_CS, "-m studio.launcher" in launcher._WIN_LAUNCHER_CS,
+       (config.ROOT / "web" / "brand" / "peakcut.ico").is_file(), launcher.build_windows_app(app_dir) == [] if os.name != "nt" else True),
+      (True, True, True, True))
+
+# ---- Star on GitHub repo URL & update repo point to ChaniduRathnayake/PeakCut
+from studio import updates as _updates
+st_links = cl.get("/api/status").json().get("links") or {}
+check("Star on GitHub button and auto-updater point to ChaniduRathnayake/PeakCut",
+      (config.REPO_URL, st_links.get("repo"), _updates.REPO),
+      ("https://github.com/ChaniduRathnayake/PeakCut", "https://github.com/ChaniduRathnayake/PeakCut", "ChaniduRathnayake/PeakCut"))
 
 # ---- web/index.html inline JavaScript syntax check (macOS JavaScriptCore when present)
 if sys.platform == "darwin" and shutil.which("osascript"):

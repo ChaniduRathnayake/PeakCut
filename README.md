@@ -1,103 +1,129 @@
 # PeakCut
 
-Turn long videos and live streams into captioned vertical clips, ready to post. Free and open source: run it on
-your own computer or server, with your own AI key.
+Turn long videos and live streams into captioned vertical clips, ready to post. Free and open source: run it on your own **Windows PC**, **Mac**, or **Linux server** with your own AI key or local model.
 
-Paste a YouTube, Twitch or Kick link (or upload a file) and PeakCut finds the moments worth clipping, cuts them to
-9:16, adds word-by-word captions and a hook, and can post them to your connected accounts. It can also record a
-creator's live stream and clip the highlights while the stream is still running.
+Paste a YouTube, Twitch, or Kick link (or upload a video file) and PeakCut finds the best moments using speech, audio energy, and visual keyframes, cuts them to 9:16, tracks the active speaker, adds animated word-by-word captions, zoom punch-ins, B-roll, and ducked background music, and can auto-post finished clips to **YouTube Shorts, Instagram Reels, TikTok, Facebook Page Reels, and X (Twitter)**.
 
-## What it does
+---
 
-- **Clips from any video.** Transcribes the audio, asks an AI which moments would hold a stranger's attention, and
-  renders each one with captions in one of three styles.
-- **Live clipping.** Records a stream into a rolling buffer and clips as it happens, using loudness, chat activity
-  and the transcript.
-- **Workspaces per creator.** Channels, clip settings, posting rules and an activity log for each creator you clip.
-- **Posting.** Connect YouTube, Instagram and TikTok in one click, then queue or auto-post finished clips, with
-  spacing and daily caps (see [DEPLOY.md](DEPLOY.md#connecting-youtube-instagram-and-tiktok) for the one-time setup).
-- **No sign-in on your own computer.** It opens straight into the dashboard. On a shared server, switch accounts on
-  (`PEAKCUT_ACCOUNTS=1`) for email or Google sign-in and an admin dashboard.
-- **Your own AI.** Gemini, OpenAI, Grok, Groq, OpenRouter, Claude, a local model through Ollama, or anything that
-  speaks the OpenAI chat format. A working AI key is needed: without one, no clips are made.
+## Key Features
 
-## Quick start
+- **Smart AI Clipping + Vision AI.** Transcribes speech locally and sends low-res 3×3 keyframe contact sheets to Vision-capable models (Gemini Vision, GPT-4o, Claude, local VLMs) so silent reactions, gaming plays, and visual highlights are caught alongside dialogue.
+- **Speaker Face-Tracking (`Follow the speaker`).** OpenCV YuNet face detection keeps active speakers smoothly centered inside 9:16 vertical clips, alongside Blur, Fit, Fill, Split, and Facecam layouts.
+- **Smart Trim & Caption Word Editor.** Fine-tune clip start/end handles, fix or delete individual caption words inline, and automatically jump-cut filler words (`um`, `uh`) and awkward pauses before re-rendering.
+- **Dynamic Zoom Punch-Ins & Stock B-Roll.** Automatic subtle zoom punch-ins on emphasis words and hooks for higher viewer retention, plus optional vertical stock B-roll insertion powered by Pexels (`PEXELS_API_KEY`).
+- **Background Music & SFX with Voice Ducking.** Mix built-in royalty-free tracks (`Chill`, `Upbeat`, `Cinematic`, `Hype`) or your own uploaded music plus `whoosh`/`pop` sound effects, automatically sidechain-ducked under speech so voices stay crisp.
+- **99+ Languages (Local Speech-to-Text).** Fast local transcription via `sherpa-onnx` (**NVIDIA Parakeet** for English, **FastConformer** for Arabic) and **Whisper (`faster-whisper`)** for 99+ spoken languages (Sinhala, Tamil, Hindi, Spanish, French, Japanese, etc., plus auto-detect) — audio never leaves your machine.
+- **Cross-Platform GPU Acceleration.**
+  - **Video encoding:** Automatically uses **Apple VideoToolbox** on macOS, and **NVIDIA NVENC** / **AMD AMF** / **Intel Quick Sync** on Windows & Linux (with automatic CPU `x264` fallback).
+  - **Speech-to-text:** Supports **NVIDIA CUDA 12** GPU acceleration on Windows & Linux (`setup.bat` offers one-key installation).
+- **Live Stream Clipping & Creator Workspaces.** Record live YouTube, Twitch, or Kick streams into a rolling buffer and clip highlights while the stream is still live, with per-creator channels, styles, and posting schedules.
+- **Multi-Platform Auto-Posting.** One-click OAuth connection and scheduled/automatic publishing to **YouTube Shorts**, **Instagram Reels**, **TikTok**, **Facebook Page Reels** (3-step Reels Graph API), and **X / Twitter** (OAuth 2.0 PKCE + chunked video upload).
+- **Native Desktop Launcher (Windows & macOS).** Includes a native **PeakCut Launcher** Control Center (`PeakCut.exe` on Windows, `PeakCut.app` on macOS) showing live GPU/ASR hardware detection, server controls, Desktop Icon creation, and live logs.
+- **Bring Your Own AI (Cloud or Local).** Works with **Google Gemini** (including free AI Studio keys with automatic fallback models), OpenAI, Grok, Groq, OpenRouter, Claude, DeepSeek, Mistral, or 100% local models via **Ollama** and **LM Studio**.
 
-Put PeakCut in a short folder that stays put: `C:\peakcut` on Windows, `~/peakcut` on a Mac or Linux. Not inside a
-temporary folder or an AI assistant's workspace: those get cleaned up, and on Windows a folder that deep stops the
-speech model from loading (Windows can't open files whose full path is over 260 characters). If an AI assistant
-installs it for you, it should ask you where to put it first ([AGENTS.md](AGENTS.md) tells it to).
+---
 
-### One-click setup (Mac and Windows)
+## Quick Start
 
-- **Windows:** `git clone <this repository> C:\peakcut`, open `C:\peakcut`, and double-click **`setup.bat`** once
-  (installs `ffmpeg` and Python if needed, sets up `.venv`, offers NVIDIA GPU speech acceleration when an NVIDIA card
-  is present, and downloads the English speech model). After that, double-click **`start.bat`** any time.
-- **Mac:** `git clone <this repository> ~/peakcut`, open `~/peakcut`, and double-click **`setup.command`** once
-  (uses Homebrew to install `ffmpeg-full` and Python 3.12 if needed, sets up `.venv`, and downloads the English speech
-  model). After that, double-click **`start.command`** any time.
+Put PeakCut in a short, permanent folder:
+- **Windows:** `C:\PeakCut` *(important: Windows cannot load speech/CUDA DLLs if a folder path exceeds 260 characters — avoid deep OneDrive or temporary folders).*
+- **macOS / Linux:** `~/PeakCut`
 
-Video rendering uses your graphics chip automatically (**Apple VideoToolbox** on a Mac, **NVIDIA NVENC** / **AMD AMF** /
-**Intel Quick Sync** on Windows and Linux) and falls back to the processor if needed.
+---
 
-### Manual setup
+## Running on Windows
 
-You need Python 3.10 or newer and `ffmpeg`. On Windows: `winget install Gyan.FFmpeg`. On a Mac:
-`brew install ffmpeg-full` (includes `libass` for animated captions). On Linux: `sudo apt install ffmpeg`. PeakCut
-finds it by itself and tells you in the dashboard if it is missing.
+### Option A — One-Click Setup & Desktop Launcher (Recommended)
 
-On Windows:
+1. **Clone or download into `C:\PeakCut`:**
+   ```bat
+   git clone https://github.com/ChaniduRathnayake/PeakCut.git C:\PeakCut
+   cd C:\PeakCut
+   ```
+2. **Run first-time setup:** Double-click **`setup.bat`**. It automatically:
+   - Installs **FFmpeg** (`Gyan.FFmpeg`) and **Python 3.12** via `winget` if missing *(if `winget` installs them for the first time, close the window and double-click `setup.bat` once more so Windows refreshes `PATH`)*.
+   - Creates `.venv` and installs all Python dependencies.
+   - Detects **NVIDIA GPUs** (`nvidia-smi`) and offers one-step **CUDA 12 + cuDNN 9** installation (`requirements-gpu.txt`) so both **NVENC video encoding** and **GPU speech-to-text** run on your graphics card.
+   - Downloads the 480 MB English speech model.
+   - Builds **`PeakCut.exe`** (with the PeakCut icon) and places **PeakCut** shortcuts on your **Desktop** and **Windows Start Menu**.
+3. **Open PeakCut anytime:**
+   - **Desktop App / Control Center:** Double-click **`PeakCut.exe`**, **`Launcher.bat`**, or the **PeakCut** icon on your Desktop / Start Menu. Click **▶ Start & Open PeakCut** to open the studio window (no black console window).
+   - **Terminal Mode:** Double-click **`start.bat`** if you prefer running the server inside a standard terminal window at `http://127.0.0.1:8765`.
 
-```bash
-git clone <this repository> C:\peakcut
+### Option B — Manual Windows Setup (PowerShell / CMD)
+
+```powershell
+winget install Gyan.FFmpeg
+winget install Python.Python.3.12
+
+git clone https://github.com/ChaniduRathnayake/PeakCut.git C:\PeakCut
+cd C:\PeakCut
+py -3.12 -m venv .venv
+.\.venv\Scripts\pip install -r requirements.txt
+
+# Optional — for NVIDIA RTX / GTX cards (CUDA 12 GPU speech-to-text):
+.\.venv\Scripts\pip install --upgrade --force-reinstall "sherpa-onnx==2.0.1+cuda12.cudnn9.onnxruntime1.28.2" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
+.\.venv\Scripts\pip install -r requirements-gpu.txt
+
+# Build PeakCut.exe + Desktop/Start Menu shortcuts and launch:
+.\.venv\Scripts\python -m studio.launcher --make-app --shortcuts
+.\.venv\Scripts\python -m studio.launcher
 ```
 
+---
+
+## Running on macOS (Apple Silicon & Intel)
+
+### Option A — One-Click Setup & `PeakCut.app` (Recommended)
+
+1. **Clone into `~/PeakCut`:**
+   ```bash
+   git clone https://github.com/ChaniduRathnayake/PeakCut.git ~/PeakCut
+   cd ~/PeakCut
+   ```
+   *(Make sure [Homebrew](https://brew.sh) is installed first.)*
+2. **Run first-time setup:** Double-click **`setup.command`** in Finder (or run `./setup.command`). It automatically:
+   - Installs **`ffmpeg-full`** (includes `libass` for animated captions + **Apple VideoToolbox** hardware GPU encoding) and **`python@3.12`** + **`python-tk@3.12`**.
+   - Creates `.venv` and installs all Python dependencies.
+   - Downloads the 480 MB English speech model.
+   - Builds the native **`PeakCut.app`** macOS bundle with Retina `AppIcon.icns`.
+3. **Open PeakCut anytime:**
+   - **Native macOS App:** Double-click **`PeakCut.app`** (or **`Launcher.command`**) in Finder — you can also drag `PeakCut.app` to `/Applications` or your Dock, or click **Desktop Icon** inside the Launcher.
+   - **Terminal Mode:** Double-click **`start.command`** (or run `.venv/bin/python -m studio.server`) and open `http://127.0.0.1:8765`.
+
+### Option B — Manual macOS Setup (Terminal)
+
 ```bash
-cd C:\peakcut
+brew install ffmpeg-full python@3.12 python-tk@3.12
+
+git clone https://github.com/ChaniduRathnayake/PeakCut.git ~/PeakCut
+cd ~/PeakCut
+/opt/homebrew/bin/python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# Build PeakCut.app and open the Desktop Launcher:
+.venv/bin/python -m studio.launcher --make-app
+open PeakCut.app
 ```
 
-On a Mac or Linux:
+---
 
-```bash
-git clone <this repository> ~/peakcut
-```
+## Choose Your AI
 
-```bash
-cd ~/peakcut
-```
+Open PeakCut (`http://127.0.0.1:8765`), click the **AI** card at the bottom of the sidebar, choose your provider, paste your API key, and click **Save and test**. Your key is stored locally in `data/` and never shown again.
 
-```bash
-pip install -r requirements.txt
-```
-
-Start the server:
-
-```bash
-python -m studio.server
-```
-
-The first start downloads the speech model by itself (about 480 MB, once).
-
-Open http://127.0.0.1:8765. There is no sign-in: it opens straight into the dashboard. Open the **AI** page (the AI card at the bottom of the sidebar), choose
-your AI service, paste your key and press **Save and test** (see [Choose your AI](#choose-your-ai)).
-
-## Choose your AI
-
-PeakCut needs a chat model that can return JSON. The easy way is in the dashboard: the **AI** page. Pick the
-service, paste your key, press **Find models** to choose from the service's own list, then **Save and test**. The
-key is kept in the data folder on your machine and is never shown again.
-
-If you prefer a file (or run a server), the same three things can go in `.env`. What is saved in the dashboard wins:
+You can also configure AI in `.env` (dashboard settings take priority):
 
 ```ini
 PEAKCUT_AI_PROVIDER=gemini
-PEAKCUT_AI_MODELS=gemini-2.5-flash
+PEAKCUT_AI_MODELS=gemini-2.5-flash,gemini-2.5-flash-lite
 PEAKCUT_AI_KEY=your-key-here
 ```
 
 | `PEAKCUT_AI_PROVIDER` | Service | Where to get a key |
 |---|---|---|
-| `gemini` | Google Gemini | https://aistudio.google.com/apikey |
+| `gemini` | Google Gemini (Free tier supported) | https://aistudio.google.com/apikey |
 | `openai` | OpenAI | https://platform.openai.com/api-keys |
 | `xai` | Grok (xAI) | https://console.x.ai |
 | `groq` | Groq | https://console.groq.com/keys |
@@ -107,135 +133,80 @@ PEAKCUT_AI_KEY=your-key-here
 | `mistral` | Mistral | https://console.mistral.ai/api-keys |
 | `together`, `fireworks`, `cerebras`, `nvidia` | Hosted open models | each service's own site |
 | `moonshot`, `qwen` | Kimi, Qwen | each service's own site |
-| `lmstudio` | A model on your own machine, no key | https://lmstudio.ai |
-| `ollama` | A model on your own machine, no key | https://ollama.com |
-| `custom` | Any OpenAI-compatible address: also set `PEAKCUT_AI_BASE_URL` | |
+| `lmstudio` | Local model on your machine, no key | https://lmstudio.ai |
+| `ollama` | Local model on your machine, no key | https://ollama.com |
+| `custom` | Any OpenAI-compatible URL (`PEAKCUT_AI_BASE_URL`) | |
 
-- `PEAKCUT_AI_MODELS` is the model id exactly as the service names it. Model names change often, so check the
-  service's current list. Several ids separated by commas are tried in order, which gives you a fallback.
-- A fast, inexpensive model is the right choice. A one-hour video is read in about four requests.
-- You pay the AI service directly for what you use. The **AI usage** page in the app shows how many requests and
-  tokens each video took.
-- Speech to text does not use the AI service. It runs on your own machine, so audio never leaves it.
+---
 
-### Videos in Arabic
+## Multilingual Speech-to-Text (English, Arabic & 99+ Whisper Languages)
 
-PeakCut hears English by default. To clip videos in Arabic, add the Arabic speech model once in
-**Settings → Speech models** (about 107 MB), or choose **Arabic** under Options when adding a video and PeakCut
-offers to download it. Set a creator's language on their Setup page so their live recordings use it too.
-It understands Modern Standard Arabic and everyday dialects, and the AI turns English words said in between
-back into English. Captions on the clips are in English.
+- **English** uses NVIDIA Parakeet (`sherpa-onnx`, ~480 MB, downloaded automatically on first start).
+- **Arabic** uses NVIDIA FastConformer (~107 MB, downloadable in **Settings → Speech models**).
+- **99+ other languages** (Sinhala, Tamil, Hindi, Spanish, French, German, Japanese, Korean, Portuguese, etc., plus **Auto-detect**) use **Whisper (`faster-whisper`)** with word-level timestamps. Select the spoken language under **Options** when adding a video or on a Creator's **Setup** page — the multilingual Whisper model downloads automatically when first needed (configurable via `PEAKCUT_WHISPER_MODEL=small` or `turbo`).
 
-## Settings
+---
 
-Everything is set through environment variables, normally in a `.env` file next to this README.
-[`.env.example`](.env.example) lists every setting with a short explanation. The ones that matter first:
+## Configuration (`.env`)
 
-| Setting | What it is for |
+All settings are optional on a personal computer and documented in [`.env.example`](.env.example):
+
+| Setting | Purpose |
 |---|---|
-| `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | The AI that picks clips and writes titles (or set it in the dashboard) |
-| `PEAKCUT_ACCOUNTS` | `1` makes everyone sign in. Use it on any server other people can reach |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: Sign in with Google, and connecting YouTube |
-| `PEAKCUT_SMTP_*`, `PEAKCUT_MAIL_FROM` | Optional: confirmation and password emails |
-| `PEAKCUT_DATA` | Where videos, clips and the database are kept (default `./data`) |
+| `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | AI provider, comma-separated fallback models, and API key |
+| `PEAKCUT_ENCODER` | Video encoder override (`videotoolbox`, `nvenc`, `amf`, `qsv`, `x264`; automatic when empty) |
+| `PEAKCUT_ASR_PROVIDER` | Speech device (`auto`, `cuda`, or `cpu`) |
+| `PEAKCUT_WHISPER_MODEL` | Whisper model size for 99+ languages (`tiny`, `base`, `small`, `turbo`, `large-v3-turbo`) |
+| `PEXELS_API_KEY` | Optional free Pexels API key for automatic vertical B-roll overlays (or set in **Settings → AI**) |
+| `PEAKCUT_FB_APP_ID`, `PEAKCUT_FB_APP_SECRET` | Optional Meta App credentials for Facebook Page Reels auto-posting |
+| `PEAKCUT_X_CLIENT_ID`, `PEAKCUT_X_CLIENT_SECRET` | Optional X (Twitter) OAuth 2.0 credentials for video posting |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google OAuth credentials for Sign-in & YouTube Shorts |
+| `PEAKCUT_ACCOUNTS` | Set to `1` on shared servers to require user accounts & sign-in |
+| `PEAKCUT_DATA` | Folder for videos, clips, database, and models (default `./data`) |
 
-`.env`, the `secrets/` folder and all user data are ignored by git. Keep keys there, never in the code.
+---
 
-## Admins
+## Project Architecture
 
-This only matters with accounts switched on (`PEAKCUT_ACCOUNTS=1`); without them you are the owner and can do
-everything. An account is an admin only when the database says so. No email address is special in the code and no web request
-can change a role. Do it on the machine that runs PeakCut:
+| Path | Description |
+|---|---|
+| `studio/` | FastAPI backend: clip pipeline (`jobs.py`, `render.py`), AI (`ai.py`, `brain.py`, `vision.py`), face tracking (`reframe.py`), smart trim (`trim.py`), B-roll & zoom (`broll.py`), audio mixing (`audio_fx.py`), speech (`transcribe.py`, `whisper_asr.py`), social posting (`accounts.py`, `posting.py`), and desktop launcher (`launcher.py`) |
+| `web/` | Single-page Studio UI, landing page, authentication, and admin dashboard (plain HTML, CSS & JS — zero build step) |
+| `tests/` | Automated end-to-end & unit test suites running against isolated temporary data directories |
+| `deploy/`, `Dockerfile`, `docker-compose.yml` | Single-server Docker deployment with PostgreSQL and automatic HTTPS via Caddy (see [DEPLOY.md](DEPLOY.md)) |
+
+---
+
+## Running Tests
 
 ```bash
-python -m studio.admin grant you@example.com
+# macOS / Linux
+.venv/bin/python tests/run.py
+
+# Windows
+.\.venv\Scripts\python.exe tests\run.py
 ```
 
-`revoke` and `list` work the same way. The admin dashboard is at `/admin` and answers "not found" to everyone else.
+Starts an isolated test instance on a temporary port and temporary data directory — requires no API keys and never touches your real clips or settings.
 
-## How it is built
-
-| Part | What it is |
-|---|---|
-| `studio/` | The server: FastAPI, the clip pipeline, live recording, accounts |
-| `studio/ai.py` | The only file that talks to an AI service. Add a provider here |
-| `web/` | The pages: landing, sign-in, the app, the admin dashboard (plain HTML, CSS and JavaScript, no build step) |
-| `tests/` | Tests that run against a throwaway copy of the app |
-| `deploy/`, `Dockerfile`, `docker-compose.yml` | One-server deployment with PostgreSQL and automatic HTTPS |
-
-Video work is done with `ffmpeg` and `yt-dlp`. Speech is transcribed with `sherpa-onnx` and NVIDIA's Parakeet
-model (English) and FastConformer Arabic model, both released by NVIDIA under the Creative Commons Attribution 4.0
-licence (CC-BY-4.0). The Arabic model was converted for sherpa-onnx with `tools/export_arabic_model.py`.
-Data is kept per user: accounts in the database (SQLite on your own computer, PostgreSQL on a server), videos and
-clips in each user's own folder. [AGENTS.md](AGENTS.md) is a short map of the code for contributors and AI coding
-assistants.
-
-## Where your videos and clips are kept
-
-Everything PeakCut keeps is in one folder: videos, clips, recordings, creators, settings and the speech model. By
-default it is the `data` folder inside PeakCut. **Settings, Storage** shows the folder and how much room its drive
-has, opens it in one click, and lets you move it to another drive: choose the new folder, and PeakCut moves
-everything there the next time it starts. If the drive is nearly full, PeakCut says so and stops taking new videos
-until there is room. (`PEAKCUT_DATA` in `.env` still works and takes priority.)
+---
 
 ## Updating
 
-With a git install, press **Update now** on the notice in the dashboard, or switch on **Settings, Updates, Update
-automatically** (off by default). It waits until nothing is recording or being made, and keeps the old version if the
-new one can't start. To do it by hand instead:
-
-PeakCut checks GitHub once a minute while it runs. When a newer version is out, the dashboard shows a notice
-within a minute or two (no restart needed), with what changed
-and how to update: ask your AI coding assistant to do it (the notice has a sentence to paste), or run
-`git pull && pip install -r requirements.txt` in the PeakCut folder and restart it (with Docker:
-`git pull && docker compose up -d --build`). Your `.env`, keys and clips are not touched. Only the two commit ids
-are sent to GitHub; set `PEAKCUT_UPDATE_CHECK=0` to turn the check off.
-
-## Deploy
-
-[DEPLOY.md](DEPLOY.md) walks through a single server with Docker: the app, PostgreSQL, and Caddy for HTTPS.
+PeakCut checks `https://github.com/ChaniduRathnayake/PeakCut` in the background and shows an **Update now** banner in the dashboard when new commits land on `main`, or you can update manually:
 
 ```bash
-docker compose up -d --build
+git pull && .venv/bin/pip install -r requirements.txt
 ```
+*(On Windows: `git pull && .\.venv\Scripts\pip install -r requirements.txt`)*
 
-## How it behaves under load
+---
 
-- The page asks the server one small question every few seconds. When nothing has changed, the answer comes
-  straight from memory.
-- Each person's videos wait in their own line and the lines take turns, so one person cannot hold everyone up.
-- The server measures its own processor, memory and disk every second. Extra videos and recordings start only
-  while there is room, wait briefly when it is nearly full, and continue the moment it frees up.
-- There are no limits on upload size, video length, recordings, creators or storage unless you set them in
-  `.env`. Five videos can be sent at once. Request sizes are always capped, so junk can't fill the memory.
+## Security & Responsible Use
 
-## Tests
-
-```bash
-python tests/run.py
-```
-
-This starts a copy of the app on a spare port with an empty temporary data folder, runs the permission, abuse and
-queue tests against it, then removes it. It needs no keys and never touches real data.
-
-## Security
-
-- With sign-in off, PeakCut listens on this computer only (`127.0.0.1`), refuses changes sent by other websites,
-  and only answers to its own address. Do not expose it to the internet that way: turn accounts on.
-- Passwords are stored only as salted scrypt hashes. Sessions are random tokens stored hashed; cookies are HTTP-only.
-- Every route works out who is asking from the session, never from the request, so users only reach their own data.
-- Only known video sites are fetched, and text from videos is treated as data when it is shown to the AI.
-- Found a problem? Please report it privately through the repository's security advisories instead of opening a
-  public issue.
-
-## Using it responsibly
-
-Clip videos you made, or have permission to use. You are responsible for the rights to what you download, clip and
-post, and for following the terms of the sites you fetch from and post to.
+- With accounts off (`PEAKCUT_ACCOUNTS=0`, the default for desktop use), PeakCut binds strictly to `127.0.0.1` and blocks cross-origin requests. Turn `PEAKCUT_ACCOUNTS=1` on before exposing PeakCut to a network.
+- Only clip and publish content you created or have permission to use, in accordance with each platform's terms of service.
 
 ## Licence
 
-[MIT](LICENSE). Caption fonts in `studio/fonts/` (Anton, Archivo Black, Poppins) are under the SIL Open Font
-License; the licence texts are in the same folder.
-
-The licence covers the code, not the PeakCut name or logo: see [TRADEMARKS.md](TRADEMARKS.md).
+[MIT](LICENSE). Caption fonts in `studio/fonts/` (Anton, Archivo Black, Poppins) are licensed under the SIL Open Font License. See [TRADEMARKS.md](TRADEMARKS.md) regarding the PeakCut name and artwork.

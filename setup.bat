@@ -84,6 +84,10 @@ echo Checking English speech model (about 480 MB on first run)...
 ".venv\Scripts\python.exe" -m studio.fetch_model
 
 echo.
-echo Setup complete! Double-click start.bat any time to open PeakCut.
+echo Building PeakCut.exe Windows launcher and Desktop / Start Menu shortcuts...
+".venv\Scripts\python.exe" -m studio.launcher --make-app --shortcuts
+
+echo.
+echo Setup complete! Double-click PeakCut.exe, Launcher.bat, or your Desktop PeakCut icon any time.
 pause
-call "%~dp0start.bat"
+call "%~dp0Launcher.bat"
