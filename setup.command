@@ -43,8 +43,10 @@ done
 
 if [ -z "$PY" ]; then
   echo "Installing Python 3.12..."
-  brew install python@3.12
+  brew install python@3.12 python-tk@3.12
   PY="$(brew --prefix python@3.12)/bin/python3.12"
+else
+  brew list python-tk@3.12 >/dev/null 2>&1 || brew install python-tk@3.12 || true
 fi
 
 echo "Using Python: $("$PY" --version)"
@@ -61,7 +63,10 @@ echo "Installing Python packages..."
 echo "Checking English speech model (about 480 MB on first run)..."
 .venv/bin/python -m studio.fetch_model
 
+echo "Building PeakCut.app desktop launcher..."
+.venv/bin/python -m studio.launcher --make-app || true
+
 echo ""
-echo "Setup complete! Double-click start.command any time to open PeakCut."
+echo "Setup complete! Double-click PeakCut.app, Launcher.command, or start.command any time to open PeakCut."
 read -r -p "Press Enter to start PeakCut now (or Ctrl+C to close)..." _
 exec ./start.command

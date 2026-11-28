@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, templates, transcribe, usage
+from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, templates, transcribe, trim, usage, whisper_asr
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -111,10 +111,12 @@ on_clip_ready: list = []   # callbacks (job, clip), run once when a clip first f
 DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "layout": "blur", "quality": 720,
             "range_start": None, "range_end": None, "captions": True, "hook_text": "", "description_text": "",
             "lang": "en",        # lang: the language spoken
-            "template": "", "cap_lang": ""}   # cap_lang: the captions' language ("" is the language spoken)
+            "template": "", "cap_lang": "",   # cap_lang: the captions' language ("" is the language spoken)
+            "vision": True, "punch_zoom": False, "broll": False, "jump_cuts": False,
+            "bgm": "", "bgm_vol": 16, "sfx": False}
 
 
-LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160)}
+LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160), "bgm_vol": (3, 50)}
 
 
 def clean_options(options) -> dict:
@@ -125,6 +127,12 @@ def clean_options(options) -> dict:
             if not isinstance(v, bool):
                 raise ValueError("Captions must be on or off.")
             out[k] = v
+            continue
+        if k in ("vision", "punch_zoom", "broll", "jump_cuts", "sfx"):
+            out[k] = bool(v)
+            continue
+        if k == "bgm":
+            out[k] = re.sub(r"[^\w.\-]", "", str(v or ""))[:60]
             continue
         if k in ("hook_text", "description_text"):     # kept even when empty: it clears the creator's own text for this video
             out[k] = creators.clean_hook(v) if k == "hook_text" else creators.clean_description(v)
@@ -139,7 +147,7 @@ def clean_options(options) -> dict:
         elif k == "layout":
             v = v if v in render.LAYOUTS else DEFAULTS["layout"]
         elif k == "lang":
-            v = v if fetch_model.known(v) else DEFAULTS["lang"]
+            v = v if (fetch_model.known(v) or whisper_asr.known(v)) else DEFAULTS["lang"]
         elif k == "template":
             v = str(v)[:12]                      # checked when the video is created (templates.pick)
         elif k == "cap_lang":                    # the captions' language: "" is the language spoken
@@ -165,7 +173,7 @@ def public(job) -> dict:
     """What the browser may see: no server paths, no owner id."""
     out = {k: v for k, v in job.items() if k not in HIDDEN}
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
-    out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "heard", "trans_words", "trans_for")}
+    out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for", "heard", "trans_words", "trans_for", "edited_words")}
                     for c in job["clips"] if c.get("status") != "dropped"]
     ai = job.get("ai") or {}
     out["ai"] = {"tokens": ai.get("tokens", 0), "note": ai.get("note", ""), "used": bool(ai.get("model"))}   # never the model, never raw errors
@@ -554,6 +562,20 @@ def request_render(jid, cid, changes: dict):
         new["template"] = ""
     if "hashtags" in changes:
         new["hashtags"] = _tags(changes["hashtags"])
+    if "highlight_words" in changes and isinstance(changes["highlight_words"], list):
+        new["highlight_words"] = [re.sub(r"[^\w']", "", str(x))[:40] for x in changes["highlight_words"][:40] if str(x).strip()]
+    if "edited_words" in changes:
+        if changes["edited_words"] is None:
+            new.pop("edited_words", None)
+        else:
+            new["edited_words"] = trim.clean_edited_words(changes["edited_words"], 0.0, float(job.get("duration") or 72000.0))
+    for flag in ("punch_zoom", "broll", "jump_cuts", "sfx"):
+        if flag in changes:
+            new[flag] = bool(changes[flag])
+    if "bgm" in changes:
+        new["bgm"] = re.sub(r"[^\w.\-]", "", str(changes["bgm"] or ""))[:60]
+    if "bgm_vol" in changes:
+        new["bgm_vol"] = max(3, min(50, int(float(changes["bgm_vol"]))))
     if new.get("style") not in render.STYLES:
         new["style"] = DEFAULTS["style"]
     if new.get("layout") not in render.LAYOUTS:
@@ -695,8 +717,10 @@ def _speech(job) -> str:
     said = str(job.get("lang") or "").lower().split("-")[0]
     if fetch_model.known(said) and (said == fetch_model.DEFAULT or fetch_model.ready(said)):
         return said
+    if whisper_asr.known(said) and whisper_asr.ready():
+        return said
     lang = str((job.get("options") or {}).get("lang") or "").lower()
-    return lang if fetch_model.known(lang) else fetch_model.DEFAULT
+    return lang if (fetch_model.known(lang) or whisper_asr.known(lang)) else fetch_model.DEFAULT
 
 
 def _cam_box(job, who, src):
@@ -777,6 +801,8 @@ def render_one(job, clip, words):
         span = [round(clip["start"], 2), round(clip["end"], 2), "en2"]      # "en2": captions made always-English
         if not caps:                           # a style without captions: no words, and no AI call for them
             raw = []
+        elif clip.get("edited_words") is not None:
+            raw = [w for w in clip["edited_words"] if clip["start"] - 0.3 <= w["s"] <= clip["end"] + 0.3]
         elif heard and heard["a"] - 0.5 <= clip["start"] and clip["end"] <= heard["b"] + 0.5:
             raw = [w for w in heard["words"] if clip["start"] - 0.3 <= w["s"] < clip["end"]]   # what the AI heard
             if heard.get("raw") and raw:       # heard while the captions were off: proofread now, once
@@ -1218,14 +1244,19 @@ def _run_job(job):
         _set(job, status="running", stage="Getting the video again", progress=0.05, error=None, clips=[], done_blocks=0)
     else:
         _set(job, status="running", stage="Getting the audio", progress=0.03, error=None, clips=[], ai={}, done_blocks=0)
-    speech = o.get("lang") if fetch_model.known(o.get("lang")) else fetch_model.DEFAULT   # the language spoken
+    raw_lang = o.get("lang")
+    speech = raw_lang if (fetch_model.known(raw_lang) or whisper_asr.known(raw_lang)) else fetch_model.DEFAULT   # the language spoken
     if not forcing:
-        if speech == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
+        if whisper_asr.known(speech) and not whisper_asr.ready():
+            _set(job, stage=f"Getting the multilingual Whisper model (one time, about {whisper_asr.status()['size_mb']} MB)")
+            whisper_asr.ensure()
+            _set(job, stage="Getting the audio")
+        elif speech == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
             _set(job, stage="Getting the speech model (one time, about 480 MB)")
             fetch_model.ensure()
             _set(job, stage="Getting the audio")
         could_borrow = src["type"] == "url" and config.YT_TRANSCRIPT and media.is_youtube(src["url"])
-        if speech != fetch_model.DEFAULT and not transcribe.REMOTE and not could_borrow and fetch_model.status(speech) == "missing":
+        if fetch_model.known(speech) and speech != fetch_model.DEFAULT and not transcribe.REMOTE and not could_borrow and fetch_model.status(speech) == "missing":
             fetch_model.ensure(speech, start=False)      # says what to do, before any time is spent on the download
     fetch = ThreadPoolExecutor(1)
     video = None
@@ -1345,8 +1376,8 @@ def _run_job(job):
     # A clip found with YouTube's transcript gets its on-screen words from our own model, when there is one here
     # for the language YouTube says was spoken (English always; others once they are downloaded).
     yt_code = (yt[1].lower().split("-")[0] if yt else "")
-    yt_model = yt_code if fetch_model.known(yt_code) and (yt_code == fetch_model.DEFAULT or fetch_model.ready(yt_code)) else ""
-    if not yt and not forcing and speech != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(speech):
+    yt_model = yt_code if (fetch_model.known(yt_code) and (yt_code == fetch_model.DEFAULT or fetch_model.ready(yt_code))) or (whisper_asr.known(yt_code) and whisper_asr.ready()) else ""
+    if not yt and not forcing and fetch_model.known(speech) and speech != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(speech):
         if fetch_model.state[speech]["doing"]:
             _set(job, stage=f"Waiting for the {fetch_model.label(speech)} speech model to finish downloading")
         fetch_model.ensure(speech, start=False)      # waits for a download already running, else says what to do
@@ -1412,7 +1443,9 @@ def _run_job(job):
             (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
         _set(job, stage=("Looking closely for the best moments" if forcing else "Finding the best moments") + where, word_count=len(words))
         left = int(o["max_clips"]) - len(job["clips"])
-        if left <= 0 or len(bw) < 8:
+        vsrc = job.get("source_path") or ""
+        can_see = bool(o.get("vision", True) and vsrc and Path(vsrc).is_file())
+        if left <= 0 or (len(bw) < 8 and not can_see):
             job["done_blocks"] = bi + 1
             save(job)
             continue
@@ -1421,7 +1454,8 @@ def _run_job(job):
         try:
             found, ai = brain.find_clips(bw, db[s0: s0 + int((b - a) / 16000) + 1], (b - a) / 16000, job["title"],
                                          job["uploader"], quota, int(o["min_len"]), int(o["max_len"]), notes.append,
-                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""))
+                                         game=game, force=bool(o.get("force")), focus=o.get("focus", ""),
+                                         video_src=vsrc if can_see else None, shift=shift, use_vision=can_see)
         except brain.NoAI as e:
             if not job["clips"]:
                 raise RuntimeError(f"No clips were made. {e}") from e
@@ -1446,7 +1480,10 @@ def _run_job(job):
         for c in found:
             c.update(id=f"clip{len(job['clips']) + 1:02d}", start=round(c["start"] + shift, 2),
                      end=round(c["end"] + shift, 2), style=o["style"], layout=o["layout"],
-                     captions=o.get("captions", True), status="queued", version=0)
+                     captions=o.get("captions", True), punch_zoom=bool(o.get("punch_zoom")),
+                     broll=bool(o.get("broll")), jump_cuts=bool(o.get("jump_cuts")),
+                     bgm=o.get("bgm", ""), bgm_vol=int(o.get("bgm_vol", 16)), sfx=bool(o.get("sfx")),
+                     status="queued", version=0)
             if o.get("look"):
                 c.update(look=o["look"], template=o.get("template", ""))
             if o.get("hook_text"):        # the person's own big text, on every clip, in place of the AI's

@@ -13,4 +13,5 @@ uvicorn==0.54.0
 yt-dlp==2026.10.21; python_version < "3.11"
 yt-dlp[default]==2026.10.26; python_version >= "3.11"
 pillow==11.3.0
-opencv-python-headless==4.12.0.88   # finding a streamer's facecam (YuNet); PeakCut works without it
+opencv-python-headless==4.12.0.88   # finding a streamer's facecam and tracking speakers (YuNet); PeakCut works without it
+faster-whisper>=1.1.0               # multilingual speech-to-text (99 languages + word timestamps)

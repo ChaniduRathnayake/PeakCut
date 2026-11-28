@@ -113,7 +113,9 @@ def main() -> int:
                 ("the app icon and the updated message", ["tests/test_app_icon.py"]),
                 ("no working AI key, no clipping", ["tests/test_need_key.py"]),
                 ("hardware video encoding and GPU speech fallback", ["tests/test_hardware.py"]),
-                ("follow-the-speaker face tracking layout", ["tests/test_reframe.py"])]
+                ("follow-the-speaker face tracking layout", ["tests/test_reframe.py"]),
+                ("Facebook Page Reels and X OAuth2 PKCE video posting", ["tests/test_social_fb_x.py"]),
+                ("Whisper 99-lang ASR, Vision AI, jump-cuts, zoom, B-roll, BGM/SFX and launcher", ["tests/test_pro_features.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

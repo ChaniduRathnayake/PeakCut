@@ -170,6 +170,9 @@ _remote_lacks: dict = {}       # language -> until when: the card's machine has 
 
 
 def model_ready(lang: str = fetch_model.DEFAULT) -> bool:
+    from . import whisper_asr
+    if whisper_asr.known(lang):
+        return whisper_asr.ready() or whisper_asr.available()
     return fetch_model.ready(lang)
 
 
@@ -433,6 +436,9 @@ def transcribe(audio: np.ndarray, on_progress=None, lang: str = fetch_model.DEFA
     """Returns [{'w': word, 's': start_sec, 'e': end_sec}, ...] for the whole audio, heard as `lang`.
     Speech is cut at quiet moments into 12-24 s pieces; silent pieces are skipped."""
     global _remote_down_until
+    from . import whisper_asr
+    if whisper_asr.known(lang):
+        return whisper_asr.transcribe(audio, on_progress=on_progress, lang=lang)
     lang = lang if fetch_model.known(lang) else fetch_model.DEFAULT
     words = []
     todo = []

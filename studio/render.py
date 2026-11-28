@@ -8,7 +8,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from . import config, reframe, roman, split, templates
+from . import audio_fx, broll, config, reframe, roman, split, templates, trim
 from .media import NO_WINDOW, run
 
 W, H = config.OUT_W, config.OUT_H
@@ -731,68 +731,79 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     extras = extras or {}
     out_dir.mkdir(parents=True, exist_ok=True)
     start, end = clip["start"], clip["end"]
-    look = templates.clean_look(clip["look"]) if isinstance(clip.get("look"), dict) else templates.legacy(clip.get("style", "bounce"), clip.get("layout", "blur"))
-    gs, crop = look.get("game_src"), ""
-    if gs:                                # only this part of the video is shown (a zoomed-in stream, say)
-        gx, gy = _even(src_w * gs["x"]) if gs["x"] else 0, _even(src_h * gs["y"]) if gs["y"] else 0
-        gw, gh = min(_even(src_w * gs["w"]), src_w - gx), min(_even(src_h * gs["h"]), src_h - gy)
-        crop = f"crop={gw}:{gh}:{gx}:{gy},"
-    seen_w, seen_h = (gw, gh) if gs else (src_w, src_h)
-    want, podcast, track = look["layout"], None, None
-    if want == "podcast":                 # who is on screen, shot by shot (studio/split.py)
-        try:
-            podcast = split.plan(src, start, end, seen_w, seen_h, crop)
-        except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
-            traceback.print_exc()
-        if not podcast:
-            want = "blur"
-    elif want == "track":                 # follow the speaker's face (studio/reframe.py)
-        try:
-            track = reframe.plan(src, start, end, seen_w, seen_h, crop)
-        except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
-            traceback.print_exc()
-        if not track:
-            want = "blur"
-    layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
-    if podcast:
-        layout, hook_y, cap_y = "podcast", 200, H // 2
-    cam = None if podcast or track else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
-    # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
-    # and the heading just below it. With a style's own cam box, that box is used instead.
-    face = clip.get("facecam") if layout == "gameplay" and not cam and not gs else None
-    if layout == "gameplay" and not (face and len(face) == 4):
-        layout, face = "crop", None       # no webcam found: the game fills the screen, which is still the right shape
-    hook_y = _hook_y(layout, hook_y, face)
-    if cam and cam["stack"]:              # cam above or below the game: captions on the line between, heading in the game
-        cap_y = cam["seam"]
-        hook_y = H - 380 if cam["by"] == 0 else 300
-    places = split.cap_places(podcast) if podcast and look["cap"]["y"] is None else None
-    if look["cap"]["y"] is not None:                     # the template puts the captions somewhere of its own
-        cap_y = int(H * look["cap"]["y"] / 100)
-    if look["hook"]["y"] is not None:
-        hook_y = int(H * look["hook"]["y"] / 100)
-    info = {"emoji": []}
-    show_caps = look["cap"]["show"] and clip.get("captions", True) is not False     # the style, and the captions switch
-    ass = build_ass(words if show_caps else [], start, end, clip.get("hook", ""), look["cap"], clip.get("highlight_words", []),
-                    hook_y, cap_y, note=extras.get("note", ""), info=info, show_hook=look["hook"]["show"],
-                    hook_look=look["hook"], script=clip.get("script") or "", places=places)
     # The clip is made in a short work folder and moved into place afterwards. The caption step of ffmpeg cannot
     # open files whose full path is longer than 260 characters on Windows, which a data folder deep inside other
     # folders easily reaches. Inside the work folder every name is short and relative (a drive colon would also
     # break the filter syntax).
     work = Path(tempfile.mkdtemp(prefix="pk"))
     try:
+        if clip.get("jump_cuts") and words:
+            try:
+                keeps = trim.plan_jump_cuts(words, start, end)
+                if len(keeps) > 1 and trim.render_jump_cut(src, start, keeps, work / "jc.mp4"):
+                    words, new_dur = trim.remap_words(words, keeps, start)
+                    src, start, end = work / "jc.mp4", 0.0, new_dur
+            except Exception:  # noqa: BLE001 - fall back to the uncut clip if jump-cut concat fails
+                traceback.print_exc()
+        look = templates.clean_look(clip["look"]) if isinstance(clip.get("look"), dict) else templates.legacy(clip.get("style", "bounce"), clip.get("layout", "blur"))
+        gs, crop = look.get("game_src"), ""
+        if gs:                                # only this part of the video is shown (a zoomed-in stream, say)
+            gx, gy = _even(src_w * gs["x"]) if gs["x"] else 0, _even(src_h * gs["y"]) if gs["y"] else 0
+            gw, gh = min(_even(src_w * gs["w"]), src_w - gx), min(_even(src_h * gs["h"]), src_h - gy)
+            crop = f"crop={gw}:{gh}:{gx}:{gy},"
+        seen_w, seen_h = (gw, gh) if gs else (src_w, src_h)
+        want, podcast, track = look["layout"], None, None
+        if want == "podcast":                 # who is on screen, shot by shot (studio/split.py)
+            try:
+                podcast = split.plan(src, start, end, seen_w, seen_h, crop)
+            except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
+                traceback.print_exc()
+            if not podcast:
+                want = "blur"
+        elif want == "track":                 # follow the speaker's face (studio/reframe.py)
+            try:
+                track = reframe.plan(src, start, end, seen_w, seen_h, crop)
+            except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
+                traceback.print_exc()
+            if not track:
+                want = "blur"
+        layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
+        if podcast:
+            layout, hook_y, cap_y = "podcast", 200, H // 2
+        cam = None if podcast or track else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
+        # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
+        # and the heading just below it. With a style's own cam box, that box is used instead.
+        face = clip.get("facecam") if layout == "gameplay" and not cam and not gs else None
+        if layout == "gameplay" and not (face and len(face) == 4):
+            layout, face = "crop", None       # no webcam found: the game fills the screen, which is still the right shape
+        hook_y = _hook_y(layout, hook_y, face)
+        if cam and cam["stack"]:              # cam above or below the game: captions on the line between, heading in the game
+            cap_y = cam["seam"]
+            hook_y = H - 380 if cam["by"] == 0 else 300
+        places = split.cap_places(podcast) if podcast and look["cap"]["y"] is None else None
+        if look["cap"]["y"] is not None:                     # the template puts the captions somewhere of its own
+            cap_y = int(H * look["cap"]["y"] / 100)
+        if look["hook"]["y"] is not None:
+            hook_y = int(H * look["hook"]["y"] / 100)
+        info = {"emoji": []}
+        show_caps = look["cap"]["show"] and clip.get("captions", True) is not False     # the style, and the captions switch
+        ass = build_ass(words if show_caps else [], start, end, clip.get("hook", ""), look["cap"], clip.get("highlight_words", []),
+                        hook_y, cap_y, note=extras.get("note", ""), info=info, show_hook=look["hook"]["show"],
+                        hook_look=look["hook"], script=clip.get("script") or "", places=places)
         # The title and description are also written into the file itself, for any place that reads them from it.
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
         got = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, look, cam, crop, face, info, extras, meta,
-                         picture=split.graph(podcast, crop) if podcast else reframe.graph(track, crop) if track else "")
+                         picture=split.graph(podcast, crop) if podcast else reframe.graph(track, crop) if track else "",
+                         clip=clip, words=words)
         return dict(got, layout=layout)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, look, cam, crop, face,
-               info, extras, meta, picture="") -> dict:
+               info, extras, meta, picture="", clip=None, words=None) -> dict:
+    clip, words = clip or {}, words or []
+    dur = max(0.1, end - start)
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
     (work / "f").mkdir()
     for f in config.FONTS_DIR.glob("*.ttf"):
@@ -803,13 +814,34 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             more += ["-loop", "1", "-i", f.name]
             frame[k] = n
             n += 1
-    if picture:                                           # the podcast split's own graph
+    if picture:                                           # the podcast split or face-track graph
         fc = picture
     elif cam:
         fc = cam_filter(cam, layout, fg_h, crop, frame)
     else:
         fc = _filter(layout, fg_h, face).replace("[0:v]", "[0:v]" + crop, 1)
-    fc += f"[v0]ass={name}.ass:fontsdir=f[v1]"
+
+    v_stage = "v0"
+    sfx_cues = []
+    if clip.get("punch_zoom"):
+        zf = broll.zoom_filter(dur, words, clip.get("highlight_words"), start, W, H)
+        if zf:
+            fc += f"[{v_stage}]{zf}[vz];"
+            v_stage = "vz"
+            for pw in broll.punch_windows(dur, words, clip.get("highlight_words"), start)[:2]:
+                sfx_cues.append((pw[0], "pop"))
+    if clip.get("broll"):
+        for i, br in enumerate(broll.plan_broll(clip, words, start, dur)):
+            bdur = max(0.5, br["end"] - br["start"])
+            more += ["-stream_loop", "-1", "-t", f"{bdur:.2f}", "-i", str(br["path"])]
+            fc += (f"[{n}:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
+                   f"crop={W}:{H},setsar=1,setpts=PTS-STARTPTS+{br['start']:.2f}/TB[br{i}];"
+                   f"[{v_stage}][br{i}]overlay=0:0:enable='between(t,{br['start']:.2f},{br['end']:.2f})':eof_action=pass[vb{i}];")
+            v_stage = f"vb{i}"
+            n += 1
+            sfx_cues.append((br["start"], "whoosh"))
+
+    fc += f"[{v_stage}]ass={name}.ass:fontsdir=f[v1]"
     logo = extras.get("logo")
     if logo and Path(logo.get("path", "")).is_file():
         args, scale, at = _logo(logo, n)
@@ -823,9 +855,19 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             fc += (f";[{n}:v]format=rgba,fade=t=in:st=0:d=0.16:alpha=1[e{i}];"
                    f"[{last}][e{i}]overlay={e['x']}:{e['y']}:shortest=1[ve{i}]")
             last, n = f"ve{i}", n + 1
-    base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(src), *more,
-            "-filter_complex", fc, "-map", f"[{last}]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-            "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+
+    a_more, a_fc, a_map, n = audio_fx.build_audio_mix(
+        dur, clip.get("bgm", ""), int(clip.get("bgm_vol") or 16), bool(clip.get("sfx")), sfx_cues, n
+    )
+    if a_fc:
+        more += a_more
+        fc += ";" + a_fc
+        audio_args = ["-map", a_map, "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+    else:
+        audio_args = ["-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+
+    base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src), *more,
+            "-filter_complex", fc, "-map", f"[{last}]", *audio_args]
     for k, v in (meta or {}).items():
         if v:
             base += ["-metadata", f"{k}={v}"]

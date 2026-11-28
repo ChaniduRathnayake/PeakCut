@@ -1262,8 +1262,9 @@ def start_session(creator: dict, url=None) -> dict:
         raise ValueError("Add this creator's channel link first.")
     if active_for(creator["id"]):
         raise ValueError("This creator is already being recorded.")
-    from . import fetch_model, tools
-    lang = creator.get("lang") if fetch_model.known(creator.get("lang")) else fetch_model.DEFAULT
+    from . import fetch_model, tools, whisper_asr
+    raw_lang = creator.get("lang")
+    lang = raw_lang if (fetch_model.known(raw_lang) or whisper_asr.known(raw_lang)) else fetch_model.DEFAULT
     if lang == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
         raise ValueError("Recording isn't possible on this server yet: its speech model is missing.")
     if not media.site_allowed(url):
@@ -1278,7 +1279,10 @@ def start_session(creator: dict, url=None) -> dict:
         raise ValueError("PeakCut is recording as many streams as it can right now. Try again in a little while.")
     if tools.missing():
         raise ValueError(tools.HELP)
-    if lang != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(lang):
+    if whisper_asr.known(lang):
+        if not whisper_asr.available():
+            raise ValueError("Multilingual speech needs faster-whisper installed.")
+    elif lang != fetch_model.DEFAULT and not transcribe.REMOTE and not fetch_model.ready(lang):
         raise ValueError(f"This creator speaks {fetch_model.label(lang)}, and its speech model isn't on this computer "
                          "yet. Add it in Settings → Speech models (an admin can do this), then start recording again.")
     job = jobs.create({"type": "live", "url": url, "name": f"{creator['name']} live"}, {}, enqueue=False,

@@ -765,14 +765,31 @@ def status(request: Request):
             "tour": not accounts.settings()["tour_done"], "ask_rating": _ask_rating(),
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief(),
+            "whisper": _whisper_brief(), "bgm_tracks": _bgm_brief(), "pexels": _pexels_brief(),
             "cap_langs": brain.CAP_LANGS,
             "waiting_posts": posting.waiting(), "posted_posts": posting.posted(), "release": config.RELEASE}
+
+
+def _bgm_brief() -> list:
+    from . import audio_fx
+    return audio_fx.list_tracks()
+
+
+def _pexels_brief() -> dict:
+    from . import broll
+    return broll.pexels_public()
 
 
 def _speech_brief() -> dict:
     """Which spoken languages can be transcribed here: for the language choice when adding a video."""
     from . import fetch_model
     return {k: {"label": m[0], "size_mb": m[3], "state": fetch_model.status(k)} for k, m in fetch_model.MODELS.items()}
+
+
+def _whisper_brief() -> dict:
+    from . import whisper_asr
+    st = whisper_asr.status()
+    return {"model": st["model"], "size_mb": st["size_mb"], "state": st["state"], "installed": st["installed"], "langs": st["langs"]}
 
 
 def _ask_rating() -> bool:
@@ -1313,6 +1330,69 @@ def edit_clip_text(jid: str, cid: str, body: dict = Body(...)):
         raise HTTPException(404, "No such clip")
     jobs.update_text(jid, cid, body)
     return jobs.public(job)
+
+
+@app.get("/api/jobs/{jid}/clips/{cid}/words")
+def clip_words(jid: str, cid: str):
+    """Return a clip's words (edited, AI-heard, or transcript) plus filler/pause counts for the Smart Trim & Word Editor."""
+    from . import trim
+    job, clip = _clip_or_404(jid, cid)
+    if clip.get("edited_words") is not None:
+        src_words = clip["edited_words"]
+    elif clip.get("heard") and isinstance(clip["heard"].get("words"), list):
+        src_words = clip["heard"]["words"]
+    elif clip.get("fixed_words"):
+        src_words = clip["fixed_words"]
+    else:
+        try:
+            src_words = json.loads((Path(job["dir"]) / "words.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            src_words = []
+    info = trim.analyze_clip_words(src_words, float(clip["start"]), float(clip["end"]), clip.get("highlight_words"))
+    info["duration"] = float(job.get("duration") or clip["end"])
+    info["edited"] = clip.get("edited_words") is not None
+    return info
+
+
+@app.get("/api/audio")
+def audio_list(request: Request):
+    _me(request)
+    from . import audio_fx, broll
+    return {"tracks": audio_fx.list_tracks(), "pexels": broll.pexels_public()}
+
+
+@app.post("/api/audio/upload")
+async def audio_upload(request: Request, file: UploadFile = File(...)):
+    _admin(request)
+    from . import audio_fx
+    data = await file.read(41 * 1024 * 1024)
+    try:
+        out = audio_fx.save_custom_track(file.filename or "track.mp3", data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return out
+
+
+@app.delete("/api/audio/{track_id}")
+def audio_delete(request: Request, track_id: str):
+    _admin(request)
+    from . import audio_fx
+    try:
+        tracks = audio_fx.delete_custom_track(track_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"tracks": tracks}
+
+
+@app.put("/api/pexels")
+def pexels_save(request: Request, body: dict = Body(...)):
+    _admin(request)
+    from . import broll
+    out = broll.save_pexels_key(body.get("key") or "")
+    ctx.bump()
+    return out
 
 
 @app.post("/api/jobs/{jid}/clips/{cid}/copy")
@@ -2252,16 +2332,24 @@ def _speech_lang(lang: str) -> str:
 @app.get("/api/speech")
 def speech_list(request: Request):
     _admin(request)
-    from . import fetch_model
+    from . import fetch_model, whisper_asr
     return {"models": [{"lang": k, "label": m[0], "size_mb": m[3], "credit": m[4], "state": fetch_model.status(k),
                         "percent": fetch_model.state[k]["percent"], "error": fetch_model.state[k]["error"],
                         "default": k == fetch_model.DEFAULT} for k, m in fetch_model.MODELS.items()],
+            "whisper": whisper_asr.status(),
             "hardware": {"video": render.encoder_status(), "speech": transcribe.device_status()}}
 
 
 @app.post("/api/speech/{lang}")
 def speech_download(request: Request, lang: str):
     _admin(request)
+    if lang == "whisper":
+        from . import whisper_asr
+        if not whisper_asr.available():
+            raise HTTPException(400, "faster-whisper is not installed.")
+        whisper_asr.start_download()
+        ctx.bump()
+        return speech_list(request)
     from . import fetch_model
     fetch_model.start(_speech_lang(lang))
     ctx.bump()
@@ -2271,6 +2359,12 @@ def speech_download(request: Request, lang: str):
 @app.delete("/api/speech/{lang}")
 def speech_remove(request: Request, lang: str):
     _admin(request)
+    if lang == "whisper":
+        from . import whisper_asr
+        if not whisper_asr.remove():
+            raise HTTPException(409, "The multilingual Whisper model is transcribing a video right now.")
+        ctx.bump()
+        return speech_list(request)
     from . import fetch_model
     try:
         fetch_model.remove(_speech_lang(lang))

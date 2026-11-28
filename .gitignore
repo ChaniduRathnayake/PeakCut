@@ -23,6 +23,8 @@ CLAUDE.local.md
 *.bat
 !setup.bat
 !start.bat
+!Launcher.bat
+PeakCut.app/
 Thumbs.db
 .DS_Store
 

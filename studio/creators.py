@@ -473,8 +473,8 @@ def _clean(data: dict) -> dict:
         elif k == "privacy":
             v = v if v in ("public", "unlisted", "private") else "public"
         elif k == "lang":
-            from . import fetch_model
-            v = v if fetch_model.known(v) else "en"
+            from . import fetch_model, whisper_asr
+            v = v if (fetch_model.known(v) or whisper_asr.known(v)) else "en"
         elif k in ("campaigns", "campaign_name", "campaign_url"):
             continue                    # only add_campaign and friends change the campaigns
         elif k == "campaign_use":

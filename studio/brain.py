@@ -286,8 +286,17 @@ def ask_ai(prompt, schema=None, purpose="AI call", timeout=None, audio=None, tem
                 if audio:
                     out, sent, wrote = ai.hear(model, prompt, audio, schema or SCHEMA, timeout, temperature)
                 else:
-                    out, sent, wrote = ai.call(model, prompt, schema or SCHEMA, timeout, temperature, images=images,
-                                               thinking=thinking)
+                    try:
+                        out, sent, wrote = ai.call(model, prompt, schema or SCHEMA, timeout, temperature, images=images,
+                                                   thinking=thinking)
+                    except Exception as img_err:
+                        # A text-only model (e.g. Groq / DeepSeek text) may refuse image parts with HTTP 400/422:
+                        # fall back immediately to the transcript-only prompt so clipping never breaks.
+                        if images and re.search(r"\bHTTP (400|415|422)\b|image|vision|multimodal", str(img_err), re.I):
+                            out, sent, wrote = ai.call(model, prompt, schema or SCHEMA, timeout, temperature, images=None,
+                                                       thinking=thinking)
+                        else:
+                            raise
             except ai.Unreadable as e:       # it answered (and the tokens count), but the answer can't be used
                 usage.record(e.sent, e.wrote, purpose)
                 last = e
@@ -409,12 +418,16 @@ even if they are only mildly good. Still start on a full sentence and end after 
 
 
 def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print, game=None,
-               force=False, focus=""):
+               force=False, focus="", video_src=None, shift=0.0, use_vision=False):
     """The best moments of a video, picked by the AI. With force, it is asked to return its best moments instead of
     none. Raises NoAI when it could not be reached at all. `focus`: what the person clipping wants (a campaign's
-    "what to look for"); `game`: the game being played, for its own rules and tags."""
+    "what to look for"); `game`: the game being played, for its own rules and tags; `video_src` + `use_vision`:
+    attaches timestamped 3x3 keyframe contact sheets so multimodal AI sees visual reactions and silent plays too."""
+    from . import vision as _vision
     z = loud_zscore(db)
     lines = make_lines(words, z)
+    if not lines and use_vision and video_src:
+        lines = _vision.visual_motion_lines(video_src, 0.0, duration, shift=shift)
     if not lines:
         return [], {"model": None, "note": "No speech found."}
     found, used_model, tokens = [], None, 0
@@ -428,16 +441,21 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
     extra = _game_rules(game)
     for a, b in windows:
         chunk = [l for l in lines if a <= l["s"] < b]
+        if len(chunk) < 3 and use_vision and video_src:
+            chunk = chunk + _vision.visual_motion_lines(video_src, a, b, shift=shift)
         if len(chunk) < 3:
             continue
+        sheets = _vision.window_sheets(video_src, a, b, shift=shift) if (use_vision and video_src) else None
         prompt = (HEAD.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", n=per_window)
-                  + extra + (FORCE_NOTE.format(n=per_window) if force else "") + _focus(focus)
+                  + extra + (_vision.VISION_NOTE if sheets else "")
+                  + (FORCE_NOTE.format(n=per_window) if force else "") + _focus(focus)
                   + _rules(min_len, max_len, _fmt(chunk)))
         if force:
             prompt = prompt.replace("Skip weak moments. Fewer strong clips beat many weak ones. Return [] if nothing is worth clipping.",
                                     "Pick the strongest moments there are, even if they are only mildly good. Never return [].")
         try:
-            out, used_model, spent = ask_ai(prompt, purpose="Video: clipping anyway" if force else "Video: finding clips")
+            out, used_model, spent = ask_ai(prompt, purpose="Video: clipping anyway" if force else "Video: finding clips",
+                                            images=sheets or None)
             tokens += spent
             out = out if isinstance(out, list) else [out] if isinstance(out, dict) else []
             found += [c for c in out if isinstance(c, dict) and a - 5 <= _num(c.get("start"), -1) < b]
