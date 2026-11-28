@@ -137,6 +137,8 @@ class Gate:
                 if path == "/api/upload" or piece else 256 * 1024
             if method == "POST" and path.endswith("/logo") and path.startswith(("/api/my-campaigns/", "/api/creators/")):
                 cap = 26 * 1024 * 1024          # a campaign's logo: a picture, a GIF or a short video (MAX_LOGO_MB)
+            elif method == "POST" and path == "/api/audio/upload":
+                cap = 41 * 1024 * 1024          # a custom background music track (up to 40 MB)
             try:
                 if int(req.headers.get("content-length") or 0) > cap:
                     return await deny(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB." if path == "/api/upload"

@@ -71,9 +71,10 @@ _holder = {"model": None, "backend": "", "device": "", "used": 0.0, "busy": 0}
 state = {"doing": False, "percent": 0, "error": ""}
 
 
-def cache_dir() -> Path:
+def cache_dir(create: bool = False) -> Path:
     d = config.MODELS_DIR / "whisper"
-    d.mkdir(parents=True, exist_ok=True)
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -97,7 +98,9 @@ def available() -> bool:
 
 def ready() -> bool:
     """Has the Whisper model already been downloaded into MODELS_DIR/whisper?"""
-    d = cache_dir()
+    d = cache_dir(create=False)
+    if not d.is_dir():
+        return False
     return any(d.rglob("model.bin")) or any(d.rglob("weights.npz")) or any(d.rglob("*.safetensors"))
 
 
@@ -144,7 +147,7 @@ def ensure() -> None:
         state.update(doing=True, percent=10, error="")
         try:
             from faster_whisper.utils import download_model
-            download_model(MODEL_NAME, output_dir=str(cache_dir() / MODEL_NAME))
+            download_model(MODEL_NAME, output_dir=str(cache_dir(create=True) / MODEL_NAME))
             state.update(doing=False, percent=100, error="")
         except Exception as e:
             state.update(doing=False, percent=0, error=str(e)[:240])
