@@ -222,18 +222,49 @@ def _stamp_mac_icon(png_path: Path, targets: list[Path]) -> None:
     subprocess.run(["osascript", "-l", "JavaScript", "-e", js], capture_output=True, timeout=15)
 
 
-def build_mac_app(dest_dir: Path = None) -> Path:
-    """Create a native macOS `PeakCut.app` bundle with PeakCut's square orange winking play-button icon."""
+def _write_icns_from_png(png_path: Path, icns_path: Path) -> bool:
+    """Write a standard Apple `.icns` icon bundle using PNG-compressed icon chunks (`icp4`..`ic10`).
+    Works identically on Windows, macOS, and Linux so `PeakCut.app` is portable in Git."""
+    if not png_path.is_file():
+        return False
+    try:
+        import io
+        import struct
+        from PIL import Image
+        src = Image.open(png_path).convert("RGBA")
+        chunks = []
+        for ostype, px in ((b"icp4", 16), (b"icp5", 32), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)):
+            buf = io.BytesIO()
+            src.resize((px, px), Image.Resampling.LANCZOS).save(buf, format="PNG", optimize=True)
+            data = buf.getvalue()
+            chunks.append(ostype + struct.pack(">I", 8 + len(data)) + data)
+        body = b"".join(chunks)
+        icns_path.write_bytes(b"icns" + struct.pack(">I", 8 + len(body)) + body)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def build_mac_app(dest_dir: Path = None, force: bool = False) -> Path:
+    """Create a portable macOS `PeakCut.app` bundle with PeakCut's square orange winking play-button icon."""
     target_root = Path(dest_dir) if dest_dir else config.ROOT
     app_path = target_root / "PeakCut.app"
     contents = app_path / "Contents"
     macos = contents / "MacOS"
     res = contents / "Resources"
+    png = config.ROOT / "web" / "brand" / "app-icon.png"
+    icns = res / "AppIcon.icns"
+    plist_file = contents / "Info.plist"
+    exe = macos / "PeakCut"
+
+    if not force and plist_file.is_file() and exe.is_file() and icns.is_file():
+        if target_root == config.ROOT:
+            _stamp_mac_icon(png, [app_path, config.ROOT / "Launcher.command", config.ROOT / "start.command", config.ROOT / "setup.command"])
+        return app_path
+
     for d in (macos, res):
         d.mkdir(parents=True, exist_ok=True)
 
-    png = config.ROOT / "web" / "brand" / "app-icon.png"
-    icns = res / "AppIcon.icns"
     if sys.platform == "darwin" and png.is_file() and shutil.which("sips") and shutil.which("iconutil"):
         iconset = contents / "AppIcon.iconset"
         shutil.rmtree(iconset, ignore_errors=True)
@@ -247,13 +278,15 @@ def build_mac_app(dest_dir: Path = None) -> Path:
             subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(icns)], capture_output=True, timeout=15)
         finally:
             shutil.rmtree(iconset, ignore_errors=True)
+    if not icns.is_file():
+        _write_icns_from_png(png, icns)
 
     plist = {
         "CFBundleName": "PeakCut",
         "CFBundleDisplayName": "PeakCut",
         "CFBundleIdentifier": "app.peakcut.launcher",
-        "CFBundleVersion": "2.0.1",
-        "CFBundleShortVersionString": "2.0",
+        "CFBundleVersion": "2.1.0",
+        "CFBundleShortVersionString": "2.1",
         "CFBundlePackageType": "APPL",
         "CFBundleExecutable": "PeakCut",
         "CFBundleIconFile": "AppIcon",
@@ -261,19 +294,25 @@ def build_mac_app(dest_dir: Path = None) -> Path:
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
     }
-    with (contents / "Info.plist").open("wb") as f:
+    with plist_file.open("wb") as f:
         plistlib.dump(plist, f)
 
-    py = config.ROOT / ".venv" / "bin" / "python"
-    py_cmd = str(py) if py.is_file() else sys.executable
+    # Portable relative launcher: resolves the folder containing PeakCut.app on any Mac,
+    # never embedding personal paths, and runs setup.command automatically on a fresh clone.
     script = (
         "#!/usr/bin/env bash\n"
         "export PATH=\"/opt/homebrew/opt/ffmpeg-full/bin:/usr/local/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"\n"
-        f"cd { _sh_quote(str(config.ROOT)) } || exit 1\n"
-        f"exec { _sh_quote(py_cmd) } -m studio.launcher\n"
+        "ROOT=\"$(cd \"$(dirname \"$0\")/../../..\" && pwd)\"\n"
+        "cd \"$ROOT\" || exit 1\n"
+        "if [ -x \"$ROOT/.venv/bin/python\" ]; then\n"
+        "  exec \"$ROOT/.venv/bin/python\" -m studio.launcher \"$@\"\n"
+        "elif [ -f \"$ROOT/setup.command\" ]; then\n"
+        "  exec open -a Terminal \"$ROOT/setup.command\"\n"
+        "else\n"
+        "  exec python3 -m studio.launcher \"$@\"\n"
+        "fi\n"
     )
-    exe = macos / "PeakCut"
-    exe.write_text(script, encoding="utf-8")
+    exe.write_text(script, encoding="utf-8", newline="\n")
     exe.chmod(0o755)
 
     targets = [app_path]
@@ -302,8 +341,9 @@ def _find_windows_csc() -> str:
     return shutil.which("csc") or ""
 
 
-def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False) -> list[Path]:
-    """Build native `PeakCut.exe` (with `peakcut.ico`) on Windows and optionally create Desktop/Start Menu shortcuts."""
+def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False, force: bool = False) -> list[Path]:
+    """Build native `PeakCut.exe` (with `peakcut.ico`) on Windows and optionally create Desktop/Start Menu shortcuts.
+    Leaves an existing `PeakCut.exe` untouched unless `force=True` so Git working trees stay clean for auto-updates."""
     target_root = Path(dest_dir) if dest_dir else config.ROOT
     target_root.mkdir(parents=True, exist_ok=True)
     ico = config.ROOT / "web" / "brand" / "peakcut.ico"
@@ -311,7 +351,9 @@ def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False) ->
     created: list[Path] = []
 
     csc = _find_windows_csc()
-    if os.name == "nt" and csc:
+    if exe_out.is_file() and exe_out.stat().st_size > 2048 and not force:
+        created.append(exe_out)
+    elif os.name == "nt" and csc:
         tmp_dir = Path(tempfile.mkdtemp(prefix="pc-csc-"))
         try:
             cs_file = tmp_dir / "PeakCutLauncher.cs"

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+export PATH="/opt/homebrew/opt/ffmpeg-full/bin:/usr/local/opt/ffmpeg-full/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$ROOT" || exit 1
+if [ -x "$ROOT/.venv/bin/python" ]; then
+  exec "$ROOT/.venv/bin/python" -m studio.launcher "$@"
+elif [ -f "$ROOT/setup.command" ]; then
+  exec open -a Terminal "$ROOT/setup.command"
+else
+  exec python3 -m studio.launcher "$@"
+fi

@@ -24,11 +24,10 @@ CLAUDE.local.md
 !setup.bat
 !start.bat
 !Launcher.bat
-PeakCut.app/
-PeakCut.exe
 *.lnk
 Thumbs.db
 .DS_Store
+PeakCut.app/Icon?
 
 # ---- Python
 __pycache__/
