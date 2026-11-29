@@ -8,7 +8,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from . import audio_fx, broll, config, reframe, roman, split, templates, trim
+from . import audio_fx, background, broll, config, reframe, roman, split, templates, trim
 from .media import NO_WINDOW, run
 
 W, H = config.OUT_W, config.OUT_H
@@ -201,23 +201,30 @@ def _groups(words, per):
     return out
 
 
-def geometry(src_w, src_h, layout):
-    """Where the video sits in the 1080x1920 frame, and where hook and captions go."""
+def geometry(src_w, src_h, layout, frame=None, bg_ratio=58):
+    """Where the video sits in the frame (default 1080x1920, or 1920x1080 for 16:9), and where hook and captions go."""
+    fw, fh = frame or (W, H)
+    if fw > fh:                                              # widescreen 16:9 canvas
+        fg_h = min(fh, max(2, int(round(fw * src_h / max(1, src_w) / 2)) * 2))
+        return ("fit" if layout not in ("crop", "blur") else layout), fg_h, int(fh * 0.14), int(fh * 0.84)
+    if layout == "bgsplit":
+        seam = background.seam_y(fh, bg_ratio)
+        return "bgsplit", seam, max(180, int(seam * 0.22)), seam
     if src_h >= src_w and layout != "crop":
         layout = "crop"  # already vertical or square: nothing to gain from a blurred fill
     if layout not in LAYOUTS:
         layout = "blur"
     if layout in ("blur", "fit"):
-        fg_h = min(H, int(round(W * src_h / src_w / 2)) * 2)
+        fg_h = min(fh, int(round(fw * src_h / src_w / 2)) * 2)
     elif layout == "zoom":
         fg_h = 1000
     else:
-        fg_h = H
-    top = (H - fg_h) // 2
+        fg_h = fh
+    top = (fh - fg_h) // 2
     if layout in _FILLS:
         return layout, fg_h, 300, 1380
     if layout == "split":
-        return layout, fg_h, 230, H // 2        # captions sit on the line between the two people
+        return layout, fg_h, 230, fh // 2        # captions sit on the line between the two people
     return layout, fg_h, max(230, top - 190), min(1640, top + fg_h + 180)
 
 
@@ -227,7 +234,7 @@ def hook_scale(font) -> float:
     return (base.cap / (base.asc + base.desc)) / (f.cap / (f.asc + f.desc))
 
 
-def _hook_events(hook, dur, y, info=None, look=None):
+def _hook_events(hook, dur, y, info=None, look=None, fw=W):
     """The heading: dark text in a white rounded box that fits it, on one or two balanced lines (never more: a longer
     heading is made smaller instead), with its emoji
     after the last word. `info` (when given) receives where each emoji goes and where the box ends.
@@ -245,6 +252,7 @@ def _hook_events(hook, dur, y, info=None, look=None):
     words = text.split()
     if not words and not emoji:
         return []
+    max_w = min(int(fw * 0.84), 1400) if fw != W else HOOK["max_w"]
     gap = lambda sz: sz * 0.16                                                       # noqa: E731
     e_w = lambda sz: f.em(sz) * 1.02                                                 # noqa: E731
     extra = lambda sz: len(emoji) * (e_w(sz) + gap(sz))                              # noqa: E731
@@ -258,15 +266,15 @@ def _hook_events(hook, dur, y, info=None, look=None):
         if n > max(1, len(words)):
             break
         lines = _split_lines(words, n, lambda ls: max(widths(ls, size))) if words else [""]
-        if max(widths(lines, size)) <= HOOK["max_w"]:
+        if max(widths(lines, size)) <= max_w:
             break
     widest = max(widths(lines, size))
-    if widest > HOOK["max_w"]:
-        size = max(40, int(size * HOOK["max_w"] / widest))
+    if widest > max_w:
+        size = max(40, int(size * max_w / widest))
         widest = max(widths(lines, size))
     line_h = f.em(size) * 1.16
     bw, bh = widest + 2 * HOOK["pad_x"], line_h * len(lines) + 2 * HOOK["pad_y"]
-    x0, y0, r = (W - bw) / 2, y - bh / 2, min(HOOK["radius"], bh / 2)
+    x0, y0, r = (fw - bw) / 2, y - bh / 2, min(HOOK["radius"], bh / 2)
     x1, y1 = x0 + bw, y0 + bh
     n = lambda v: f"{v:.0f}"                                                         # noqa: E731
     box = (f"m {n(x0 + r)} {n(y0)} l {n(x1 - r)} {n(y0)} b {n(x1)} {n(y0)} {n(x1)} {n(y0)} {n(x1)} {n(y0 + r)} "
@@ -279,11 +287,11 @@ def _hook_events(hook, dur, y, info=None, look=None):
     txt = (f"\\fn{font}\\c&H{ink}&" + (f"\\bord{edge}\\3c&H000000&" if edge else "")) if look else ""
     for i, line in enumerate(lines):
         mid = y - line_h * (len(lines) - 1) / 2 + i * line_h
-        cx = W / 2
+        cx = fw / 2
         if emoji and i == len(lines) - 1:           # the last line is its words and the emoji together, centred as one
             tw = f.width(line, size)
-            cx = W / 2 - extra(size) / 2
-            x = W / 2 - (tw + extra(size)) / 2 + tw + gap(size)
+            cx = fw / 2 - extra(size) / 2
+            x = fw / 2 - (tw + extra(size)) / 2 + tw + gap(size)
             for ch in emoji:
                 info["emoji"].append({"ch": ch, "x": int(round(x)), "y": int(round(mid - e_w(size) / 2)), "size": int(round(e_w(size)))})
                 x += e_w(size) + gap(size)
@@ -353,9 +361,11 @@ def _placed(groups, places, start):
 
 
 def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y, note="", info=None, show_hook=True, hook_look=None,
-              script="", places=None) -> str:
+              script="", places=None, frame=None, part_badge="") -> str:
     """style_name: a template's caption settings (dict), or one of the old style names. script: "ur" or "hi" when the
     captions are in Urdu or Hindi script. places: where the captions go over time, when the layout changes."""
+    fw, fh = frame or (W, H)
+    cap_max_w = int(fw * 0.88) if fw != W else CAP_MAX_W
     st = _cap_style(style_name)
     if script in SCRIPT_FONTS:
         name, _f, grow = SCRIPT_FONTS[script]
@@ -367,8 +377,8 @@ def build_ass(words, start, end, hook, style_name, highlight, hook_y, cap_y, not
     strong = {_key(h) for h in highlight if _key(h)}
     head = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {W}
-PlayResY: {H}
+PlayResX: {fw}
+PlayResY: {fh}
 WrapStyle: 2
 ScaledBorderAndShadow: yes
 
@@ -382,14 +392,23 @@ Style: Note,{HOOK['font']},46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     dur = end - start
-    ev = _hook_events(_clean(hook), dur, hook_y, info, hook_look) if show_hook else []
+    ev = _hook_events(_clean(hook), dur, hook_y, info, hook_look, fw=fw) if show_hook else []
+    badge = _clean(part_badge)[:24]
+    if badge:
+        bf, bsz = _Font.get(HOOK["font"]), (38 if fh < 1400 else 44)
+        bw = bf.width(badge, bsz) + 44
+        bh = bf.em(bsz) * 1.45
+        bx0, by0 = 44, 52
+        pbox = _round_box(bx0, by0, bx0 + bw, by0 + bh, bh / 2)
+        ev.append(f"Dialogue: 3,{_ts(0)},{_ts(dur)},Hook,,0,0,0,,{{\\an7\\pos(0,0)\\alpha&H20&\\c&H338BFF&\\p1}}{pbox}{{\\p0}}")
+        ev.append(f"Dialogue: 4,{_ts(0)},{_ts(dur)},Note,,0,0,0,,{{\\an5\\bord0\\c&H0E1014&\\pos({bx0 + bw / 2:.0f},{by0 + bh / 2 - bf.cap_shift(bsz):.0f})\\fs{bsz}}}{badge}")
     note = _clean(note)[:60]
     if note:                            # the campaign's fixed line (a tag, a link), small, just under the heading
         nf, ns = _Font.get(HOOK["font"]), 46
-        if nf.width(note, ns) > 940:
-            ns = max(26, int(ns * 940 / nf.width(note, ns)))
+        if nf.width(note, ns) > fw - 140:
+            ns = max(26, int(ns * (fw - 140) / nf.width(note, ns)))
         ny = ((info or {}).get("bottom") or hook_y) + 50
-        ev.append(f"Dialogue: 4,{_ts(0)},{_ts(dur)},Note,,0,0,0,,{{\\an5\\pos({W // 2},{ny:.0f})\\fs{ns}}}{note}")
+        ev.append(f"Dialogue: 4,{_ts(0)},{_ts(dur)},Note,,0,0,0,,{{\\an5\\pos({fw // 2},{ny:.0f})\\fs{ns}}}{note}")
     f = _Font.get(st["font"])
     inside = [dict(w, w=_clean(w["w"])) for w in words if w["s"] >= start - 0.05 and w["s"] < end]
     inside = sorted((w for w in inside if w["w"]), key=lambda w: w["s"])
@@ -411,9 +430,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             texts = [re.sub(r"[.,;:]+$", "", x["w"]) for x in g]
             size = st["size"]
             wide = f.width(" ".join(texts), size)
-            if wide > CAP_MAX_W:
-                size = max(36, int(size * CAP_MAX_W / wide))
-            pos = f"\\an5\\pos({W // 2},{cap_y - f.cap_shift(size):.0f})\\fs{size}"
+            if wide > cap_max_w:
+                size = max(36, int(size * cap_max_w / wide))
+            pos = f"\\an5\\pos({fw // 2},{cap_y - f.cap_shift(size):.0f})\\fs{size}"
             base = [st["strong"] if _key(x["w"]) in strong else st["base"] for x in g]
 
             def line(on):
@@ -450,17 +469,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             # they are not placed one by one. The line is drawn whole and centred, in a font the system has for it.
             line = " ".join(texts)
             fs = max(44, min(int(st["size"] * 0.7), int(1500 / max(1, len(line)) * 1.6)))
-            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({W // 2},{cap_y:.0f})\\q0\\fs{fs}}}{line}")
+            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({fw // 2},{cap_y:.0f})\\q0\\fs{fs}}}{line}")
             continue
         size = st["size"]
         gap = f.width("n n", size) - 2 * f.width("n", size) + (2 * st["outline"] + 6) * size / st["size"] + (size * 0.2 if st["anim"] == "box" else 0)   # a space, plus room for both outlines
         total = sum(f.width(t, size) for t in texts) + gap * (len(texts) - 1)
-        if total > CAP_MAX_W:                                  # a long phrase: shrink it to fit, never run off the frame
-            size = max(36, int(size * CAP_MAX_W / total))
+        if total > cap_max_w:                                  # a long phrase: shrink it to fit, never run off the frame
+            size = max(36, int(size * cap_max_w / total))
             gap = f.width("n n", size) - 2 * f.width("n", size) + (2 * st["outline"] + 6) * size / st["size"] + (size * 0.2 if st["anim"] == "box" else 0)   # a space, plus room for both outlines
             total = sum(f.width(t, size) for t in texts) + gap * (len(texts) - 1)
         cy = cap_y - f.cap_shift(size)
-        x = (W - total) / 2
+        x = (fw - total) / 2
         if st["bg"]:                                       # a rounded box behind the whole line
             ch = f.cap * size / (f.asc + f.desc)
             px, py = size * 0.28, ch * 0.55
@@ -511,18 +530,19 @@ PIP_W = 380            # how wide the facecam is in the 1080-wide frame (the gam
 PIP_MARGIN = 26
 
 
-def _filter(layout, fg_h, facecam=None):
-    if layout == "gameplay" and facecam:
+def _filter(layout, fg_h, facecam=None, frame=None):
+    fw, fh = frame or (W, H)
+    if layout == "gameplay" and facecam and fw <= fh:
         # The game fills the screen, and the webcam sits in the top corner of it, so a viewer sees
         # the play and the face at the same time.
-        fx, fy, fw, fh = (int(v) for v in facecam)
-        if fw > 8 and fh > 8:
-            pip_h = max(2, int(round(PIP_W * fh / fw)))
+        fx, fy, fw0, fh0 = (int(v) for v in facecam)
+        if fw0 > 8 and fh0 > 8:
+            pip_h = max(2, int(round(PIP_W * fh0 / fw0)))
             return (f"[0:v]fps={config.OUT_FPS},split=2[base][fc];"
-                    f"[base]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[b];"
-                    f"[fc]crop={fw}:{fh}:{fx}:{fy},scale={PIP_W}:{pip_h},setsar=1[p];"
-                    f"[b][p]overlay={W - PIP_W - PIP_MARGIN}:{PIP_MARGIN}[v0];")
-    fill = f"[0:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+                    f"[base]scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh},setsar=1[b];"
+                    f"[fc]crop={fw0}:{fh0}:{fx}:{fy},scale={PIP_W}:{pip_h},setsar=1[p];"
+                    f"[b][p]overlay={fw - PIP_W - PIP_MARGIN}:{PIP_MARGIN}[v0];")
+    fill = f"[0:v]fps={config.OUT_FPS},scale={fw}:{fh}:force_original_aspect_ratio=increase,crop={fw}:{fh}"
     if layout in ("crop", "track") or (layout == "gameplay" and not facecam):   # track without a plan: the middle
         return fill + ",setsar=1[v0];"
     if layout == "left":
@@ -530,15 +550,15 @@ def _filter(layout, fg_h, facecam=None):
     if layout == "right":
         return fill + ":in_w-out_w:0,setsar=1[v0];"
     if layout == "fit":
-        return f"[0:v]fps={config.OUT_FPS},scale={W}:{fg_h},pad={W}:{H}:0:(oh-ih)/2:black,setsar=1[v0];"
+        return f"[0:v]fps={config.OUT_FPS},scale={fw}:{fg_h}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v0];"
     if layout == "split":
-        half = f"scale={W}:{H // 2}:force_original_aspect_ratio=increase,crop={W}:{H // 2}"
+        half = f"scale={fw}:{fh // 2}:force_original_aspect_ratio=increase,crop={fw}:{fh // 2}"
         return (f"[0:v]fps={config.OUT_FPS},split=2[l][r];[l]crop=iw/2:ih:0:0,{half}[t];"
                 f"[r]crop=iw/2:ih:iw/2:0,{half}[u];[t][u]vstack,setsar=1[v0];")
     return (f"[0:v]fps={config.OUT_FPS},split=2[a][b];"
             f"[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=6:2,"
-            f"scale={W}:{H},eq=brightness=-0.14:saturation=1.15[bg];"
-            f"[b]scale={W}:{fg_h}:force_original_aspect_ratio=increase,crop={W}:{fg_h}[fg];"
+            f"scale={fw}:{fh},eq=brightness=-0.14:saturation=1.15[bg];"
+            f"[b]scale={fw}:{fg_h}:force_original_aspect_ratio=increase,crop={fw}:{fg_h}[fg];"
             f"[bg][fg]overlay=0:(H-h)/2,setsar=1[v0];")
 
 
@@ -724,17 +744,15 @@ def encode(before: list, after: list, out: str, cwd=None, timeout=RENDER_SECONDS
     raise RuntimeError(f"Render failed: {err}")
 
 
-def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, src_w: int, src_h: int, extras: dict = None) -> dict:
+def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, src_w: int, src_h: int,
+                extras: dict = None, frame: tuple[int, int] = None) -> dict:
     """Writes <name>.mp4, <name>.jpg and <name>.ass into out_dir. Returns file names.
     extras: what the creator's campaign puts on every clip: {"logo": {"path", "pos", "size"}, "note": "a fixed line",
     "cam": where the streamer's cam was found in the source (shares of its frame)}."""
     extras = extras or {}
+    fw, fh = frame or (W, H)
     out_dir.mkdir(parents=True, exist_ok=True)
     start, end = clip["start"], clip["end"]
-    # The clip is made in a short work folder and moved into place afterwards. The caption step of ffmpeg cannot
-    # open files whose full path is longer than 260 characters on Windows, which a data folder deep inside other
-    # folders easily reaches. Inside the work folder every name is short and relative (a drive colon would also
-    # break the filter syntax).
     work = Path(tempfile.mkdtemp(prefix="pk"))
     try:
         if clip.get("jump_cuts") and words:
@@ -746,6 +764,8 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
             except Exception:  # noqa: BLE001 - fall back to the uncut clip if jump-cut concat fails
                 traceback.print_exc()
         look = templates.clean_look(clip["look"]) if isinstance(clip.get("look"), dict) else templates.legacy(clip.get("style", "bounce"), clip.get("layout", "blur"))
+        if clip.get("bg_video") and fw <= fh:
+            look = {**look, "layout": "bgsplit"}
         gs, crop = look.get("game_src"), ""
         if gs:                                # only this part of the video is shown (a zoomed-in stream, say)
             gx, gy = _even(src_w * gs["x"]) if gs["x"] else 0, _even(src_h * gs["y"]) if gs["y"] else 0
@@ -753,7 +773,9 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
             crop = f"crop={gw}:{gh}:{gx}:{gy},"
         seen_w, seen_h = (gw, gh) if gs else (src_w, src_h)
         want, podcast, track = look["layout"], None, None
-        if want == "podcast":                 # who is on screen, shot by shot (studio/split.py)
+        if fw > fh:
+            want = "crop" if want == "crop" else "fit"
+        elif want == "podcast":               # who is on screen, shot by shot (studio/split.py)
             try:
                 podcast = split.plan(src, start, end, seen_w, seen_h, crop)
             except Exception:  # noqa: BLE001 - the clip is still made, whole over a blurred fill
@@ -767,75 +789,88 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
                 traceback.print_exc()
             if not track:
                 want = "blur"
-        layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want)
+        bg_ratio = background.clamp_ratio(clip.get("bg_ratio", 58))
+        layout, fg_h, hook_y, cap_y = geometry(seen_w, seen_h, want, frame=(fw, fh), bg_ratio=bg_ratio)
         if podcast:
-            layout, hook_y, cap_y = "podcast", 200, H // 2
-        cam = None if podcast or track else cam_plan(look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h)   # drawn on the style, else found
-        # The gameplay layout: the webcam (found in pixels of the source, clip["facecam"]) in the top corner of the game,
-        # and the heading just below it. With a style's own cam box, that box is used instead.
-        face = clip.get("facecam") if layout == "gameplay" and not cam and not gs else None
+            layout, hook_y, cap_y = "podcast", 200, fh // 2
+        cam = None if (podcast or track or layout == "bgsplit" or fw > fh) else cam_plan(
+            look.get("cam"), look.get("cam_src") or extras.get("cam"), src_w, src_h
+        )
+        face = clip.get("facecam") if layout == "gameplay" and not cam and not gs and fw <= fh else None
         if layout == "gameplay" and not (face and len(face) == 4):
             layout, face = "crop", None       # no webcam found: the game fills the screen, which is still the right shape
         hook_y = _hook_y(layout, hook_y, face)
         if cam and cam["stack"]:              # cam above or below the game: captions on the line between, heading in the game
             cap_y = cam["seam"]
-            hook_y = H - 380 if cam["by"] == 0 else 300
+            hook_y = fh - 380 if cam["by"] == 0 else 300
         places = split.cap_places(podcast) if podcast and look["cap"]["y"] is None else None
-        if look["cap"]["y"] is not None:                     # the template puts the captions somewhere of its own
-            cap_y = int(H * look["cap"]["y"] / 100)
+        if look["cap"]["y"] is not None and layout != "bgsplit":
+            cap_y = int(fh * look["cap"]["y"] / 100)
         if look["hook"]["y"] is not None:
-            hook_y = int(H * look["hook"]["y"] / 100)
+            hook_y = int(fh * look["hook"]["y"] / 100)
+        cap_look = {**look["cap"], "size": max(54, int(look["cap"]["size"] * 0.68))} if fw > fh else look["cap"]
+        hook_look = {**look["hook"], "size": max(48, int(look["hook"].get("size", 96) * 0.72))} if fw > fh else look["hook"]
         info = {"emoji": []}
-        show_caps = look["cap"]["show"] and clip.get("captions", True) is not False     # the style, and the captions switch
-        ass = build_ass(words if show_caps else [], start, end, clip.get("hook", ""), look["cap"], clip.get("highlight_words", []),
+        show_caps = look["cap"]["show"] and clip.get("captions", True) is not False
+        ass = build_ass(words if show_caps else [], start, end, clip.get("hook", ""), cap_look, clip.get("highlight_words", []),
                         hook_y, cap_y, note=extras.get("note", ""), info=info, show_hook=look["hook"]["show"],
-                        hook_look=look["hook"], script=clip.get("script") or "", places=places)
-        # The title and description are also written into the file itself, for any place that reads them from it.
+                        hook_look=hook_look, script=clip.get("script") or "", places=places, frame=(fw, fh),
+                        part_badge=clip.get("part_badge") or "")
         meta = {"title": clip.get("title") or "", "description": clip.get("description") or "", "comment": clip.get("description") or ""}
         got = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, look, cam, crop, face, info, extras, meta,
                          picture=split.graph(podcast, crop) if podcast else reframe.graph(track, crop) if track else "",
-                         clip=clip, words=words)
+                         clip=clip, words=words, frame=(fw, fh))
         return dict(got, layout=layout)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, look, cam, crop, face,
-               info, extras, meta, picture="", clip=None, words=None) -> dict:
+               info, extras, meta, picture="", clip=None, words=None, frame=None) -> dict:
     clip, words = clip or {}, words or []
+    fw, fh = frame or (W, H)
     dur = max(0.1, end - start)
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
     (work / "f").mkdir()
     for f in config.FONTS_DIR.glob("*.ttf"):
         shutil.copyfile(f, work / "f" / f.name)
-    more, last, n, frame = [], "v1", 1, {}
+    more, last, n, frame_imgs = [], "v1", 1, {}
     if cam:                                              # the cam's rounded corners and border: pictures, as inputs
         for k, f in cam_frame(cam, look.get("cam_style"), work, name).items():
             more += ["-loop", "1", "-i", f.name]
-            frame[k] = n
+            frame_imgs[k] = n
             n += 1
-    if picture:                                           # the podcast split or face-track graph
+    if layout == "bgsplit" and fw <= fh:
+        bg_path = background.resolve_background(clip.get("bg_video") or "neon") or background.resolve_background("neon")
+        if bg_path and bg_path.is_file():
+            off = background.random_offset(bg_path, float(start))
+            more += ["-stream_loop", "-1", "-ss", f"{off:.2f}", "-i", str(bg_path)]
+            fc = background.split_graph(fw, fh, clip.get("bg_ratio", 58), n, config.OUT_FPS, crop=crop)
+            n += 1
+        else:
+            fc = _filter("blur", fg_h, face, frame=(fw, fh)).replace("[0:v]", "[0:v]" + crop, 1)
+    elif picture:                                         # the podcast split or face-track graph
         fc = picture
     elif cam:
-        fc = cam_filter(cam, layout, fg_h, crop, frame)
+        fc = cam_filter(cam, layout, fg_h, crop, frame_imgs)
     else:
-        fc = _filter(layout, fg_h, face).replace("[0:v]", "[0:v]" + crop, 1)
+        fc = _filter(layout, fg_h, face, frame=(fw, fh)).replace("[0:v]", "[0:v]" + crop, 1)
 
     v_stage = "v0"
     sfx_cues = []
     if clip.get("punch_zoom"):
-        zf = broll.zoom_filter(dur, words, clip.get("highlight_words"), start, W, H)
+        zf = broll.zoom_filter(dur, words, clip.get("highlight_words"), start, fw, fh)
         if zf:
             fc += f"[{v_stage}]{zf}[vz];"
             v_stage = "vz"
             for pw in broll.punch_windows(dur, words, clip.get("highlight_words"), start)[:2]:
                 sfx_cues.append((pw[0], "pop"))
-    if clip.get("broll"):
+    if clip.get("broll") and fw <= fh:
         for i, br in enumerate(broll.plan_broll(clip, words, start, dur)):
             bdur = max(0.5, br["end"] - br["start"])
             more += ["-stream_loop", "-1", "-t", f"{bdur:.2f}", "-i", str(br["path"])]
-            fc += (f"[{n}:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
-                   f"crop={W}:{H},setsar=1,setpts=PTS-STARTPTS+{br['start']:.2f}/TB[br{i}];"
+            fc += (f"[{n}:v]fps={config.OUT_FPS},scale={fw}:{fh}:force_original_aspect_ratio=increase,"
+                   f"crop={fw}:{fh},setsar=1,setpts=PTS-STARTPTS+{br['start']:.2f}/TB[br{i}];"
                    f"[{v_stage}][br{i}]overlay=0:0:enable='between(t,{br['start']:.2f},{br['end']:.2f})':eof_action=pass[vb{i}];")
             v_stage = f"vb{i}"
             n += 1

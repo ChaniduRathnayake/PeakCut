@@ -12,7 +12,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import ai, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, quality, render, roman, safe, templates, transcribe, trim, usage, whisper_asr
+from . import ai, background, brain, config, creators, ctx, facecam, fetch_model, games, hashtags, load, media, movie, narrate, quality, render, roman, safe, scenes, subs, templates, transcribe, trim, usage, whisper_asr
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -113,10 +113,26 @@ DEFAULTS = {"max_clips": 6, "min_len": 15, "max_len": 60, "style": "bounce", "la
             "lang": "en",        # lang: the language spoken
             "template": "", "cap_lang": "",   # cap_lang: the captions' language ("" is the language spoken)
             "vision": True, "punch_zoom": False, "broll": False, "jump_cuts": False,
-            "bgm": "", "bgm_vol": 16, "sfx": False}
+            "bgm": "", "bgm_vol": 16, "sfx": False,
+            "snap_cuts": False, "bg": "", "bg_ratio": 58}
+
+MOVIE_DEFAULTS = {
+    **DEFAULTS,
+    "mode": "split",            # split | highlights | recap
+    "ranges": "",               # custom lines "00:01:30 - 00:03:10 Fight"
+    "every_min": 3.0,           # split every N minutes when `ranges` is empty
+    "fast_copy": False,         # instant keyframe stream-copy vs GPU-styled render
+    "part_badge": True,         # "Part 1/12" pill on styled split parts
+    "aspects": ["9:16"],        # ["9:16"], ["16:9"], or ["9:16", "16:9"]
+    "target_sec": 60,           # target stitched length for highlights / recap
+    "voice": narrate.DEFAULT_VOICE,
+    "use_subs": True,           # prefer embedded MKV/MP4 subtitle streams over ASR
+    "snap_cuts": True,          # snap boundaries to camera cuts
+}
 
 
-LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160), "bgm_vol": (3, 50)}
+LIMITS = {"max_clips": (1, 20), "min_len": (5, 120), "max_len": (10, 180), "quality": (360, 2160), "bgm_vol": (3, 50),
+          "bg_ratio": (45, 75)}
 
 
 def clean_options(options) -> dict:
@@ -128,10 +144,10 @@ def clean_options(options) -> dict:
                 raise ValueError("Captions must be on or off.")
             out[k] = v
             continue
-        if k in ("vision", "punch_zoom", "broll", "jump_cuts", "sfx"):
+        if k in ("vision", "punch_zoom", "broll", "jump_cuts", "sfx", "snap_cuts"):
             out[k] = bool(v)
             continue
-        if k == "bgm":
+        if k in ("bgm", "bg"):
             out[k] = re.sub(r"[^\w.\-]", "", str(v or ""))[:60]
             continue
         if k in ("hook_text", "description_text"):     # kept even when empty: it clears the creator's own text for this video
@@ -159,6 +175,53 @@ def clean_options(options) -> dict:
         out[k] = v
     if out.get("range_end") is not None and out["range_end"] <= out.get("range_start", 0):
         raise ValueError("The end of the chosen part must be after its start.")
+    return out
+
+
+def clean_movie_options(options) -> dict:
+    """Validate and normalize options for `kind == 'movie'` (Movie Studio: split, highlights, recap)."""
+    raw = options if isinstance(options, dict) else {}
+    base = clean_options(raw)
+    mode = str(raw.get("mode") or "split").strip().lower()
+    if mode not in movie.MODES:
+        raise ValueError("Choose Split, AI Highlights, or AI Recap.")
+    out = {**base, "mode": mode}
+
+    ranges_txt = str(raw.get("ranges") or "").strip()[:12000]
+    if mode == "split" and ranges_txt:
+        movie.parse_ranges(ranges_txt)      # validate syntax & ordering immediately before upload/download
+    out["ranges"] = ranges_txt
+
+    if raw.get("every_min") not in (None, ""):
+        em = float(raw["every_min"])
+        if not math.isfinite(em) or not 0.1 <= em <= 180.0:
+            raise ValueError("Split interval must be between 0.1 and 180 minutes.")
+        out["every_min"] = round(em, 2)
+
+    for bkey in ("fast_copy", "part_badge", "use_subs", "snap_cuts"):
+        if bkey in raw:
+            out[bkey] = bool(raw[bkey])
+
+    raw_aspects = raw.get("aspects")
+    if isinstance(raw_aspects, str):
+        raw_aspects = [x.strip() for x in raw_aspects.split(",") if x.strip()]
+    if isinstance(raw_aspects, list):
+        kept = []
+        for a in raw_aspects:
+            if a in movie.ASPECTS and a not in kept:
+                kept.append(a)
+        if not kept:
+            raise ValueError("Choose at least one aspect ratio (9:16 or 16:9).")
+        out["aspects"] = kept
+
+    if raw.get("target_sec") not in (None, ""):
+        ts = int(round(float(raw["target_sec"])))
+        out["target_sec"] = max(15, min(1200, ts))
+    elif "aspects" in out and out["aspects"] == ["16:9"]:
+        out["target_sec"] = 180
+
+    if "voice" in raw:
+        out["voice"] = narrate.clean_voice(raw.get("voice"))
     return out
 
 
@@ -340,11 +403,11 @@ def get(jid):
 
 def busy_count() -> int:
     u = ctx.uid()
-    return sum(1 for j in list(_by_user.get(u, {}).values()) if j["kind"] == "video" and j["status"] in ("queued", "running"))
+    return sum(1 for j in list(_by_user.get(u, {}).values()) if j["kind"] in ("video", "movie") and j["status"] in ("queued", "running"))
 
 
 def waiting_total() -> int:
-    return sum(1 for j in list(_jobs.values()) if j["kind"] == "video" and j["status"] == "queued")
+    return sum(1 for j in list(_jobs.values()) if j["kind"] in ("video", "movie") and j["status"] == "queued")
 
 
 def queue_epoch() -> int:
@@ -377,11 +440,17 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     d.mkdir(parents=True)
     if c:                                           # the streamer's caption language, unless the video picks its own
         base.update(cap_lang=c.get("cap_lang") or "")
-    picked = clean_options(options)
+    if kind == "movie":
+        base = {**MOVIE_DEFAULTS, **{k: v for k, v in base.items() if k in DEFAULTS}}
+        picked = clean_movie_options(options)
+    else:
+        picked = clean_options(options)
     opts = {**base, **picked}
     # the look of its clips: the template picked for this video, else the streamer's, else the account's default
     opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
-    if picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
+    if opts.get("bg") and not picked.get("layout"):
+        opts["look"] = {**opts["look"], "layout": "bgsplit"}
+    elif picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
         opts["look"] = {**opts["look"], "layout": picked["layout"]}
     opts["layout"] = opts["look"]["layout"]
     if "quality" not in picked:                     # worked out from the style: as sharp as what it shows needs
@@ -547,8 +616,10 @@ def request_render(jid, cid, changes: dict):
         raise ValueError("Those times aren't valid.")
     if "src_offset" in clip and new["end"] - new["start"] < 3 and "start" not in changes and "end" not in changes:
         raise ValueError("This moment was not in the saved part of the stream, so it can't be made again.")
-    if not 3 <= new["end"] - new["start"] <= 180:
-        raise ValueError("A clip can be 3 to 180 seconds long.")
+    max_clip_sec = 10800 if job.get("kind") == "movie" else 180
+    min_clip_sec = 2 if job.get("kind") == "movie" else 3
+    if not min_clip_sec <= new["end"] - new["start"] <= max_clip_sec:
+        raise ValueError(f"A clip can be {min_clip_sec} to {max_clip_sec} seconds long.")
     for k in ("hook", "title", "description", "style", "layout"):
         if k in changes:
             new[k] = str(changes[k])[:{"hook": 60, "title": 100, "description": 2000}.get(k, 20)]
@@ -576,6 +647,13 @@ def request_render(jid, cid, changes: dict):
         new["bgm"] = re.sub(r"[^\w.\-]", "", str(changes["bgm"] or ""))[:60]
     if "bgm_vol" in changes:
         new["bgm_vol"] = max(3, min(50, int(float(changes["bgm_vol"]))))
+    if "bg_video" in changes or "bg" in changes:
+        bv = re.sub(r"[^\w.\-]", "", str(changes.get("bg_video", changes.get("bg")) or ""))[:60]
+        new["bg_video"] = bv
+        if bv:
+            new["layout"] = "bgsplit"
+    if "bg_ratio" in changes:
+        new["bg_ratio"] = background.clamp_ratio(changes["bg_ratio"])
     if new.get("style") not in render.STYLES:
         new["style"] = DEFAULTS["style"]
     if new.get("layout") not in render.LAYOUTS:
@@ -1478,11 +1556,16 @@ def _run_job(job):
                     keep.append(c)
             found = keep
         for c in found:
-            c.update(id=f"clip{len(job['clips']) + 1:02d}", start=round(c["start"] + shift, 2),
-                     end=round(c["end"] + shift, 2), style=o["style"], layout=o["layout"],
+            cs, ce = round(c["start"] + shift, 2), round(c["end"] + shift, 2)
+            if o.get("snap_cuts") and vsrc and Path(vsrc).is_file():
+                near_cuts = scenes.cuts(Path(vsrc), max(0.0, cs - 1.6), min(job["duration"], ce + 1.6), cache_dir=d)
+                cs, ce = scenes.snap_range(cs, ce, near_cuts, duration=job["duration"], min_len=float(o["min_len"]))
+            c.update(id=f"clip{len(job['clips']) + 1:02d}", start=cs,
+                     end=ce, style=o["style"], layout=o["layout"],
                      captions=o.get("captions", True), punch_zoom=bool(o.get("punch_zoom")),
                      broll=bool(o.get("broll")), jump_cuts=bool(o.get("jump_cuts")),
                      bgm=o.get("bgm", ""), bgm_vol=int(o.get("bgm_vol", 16)), sfx=bool(o.get("sfx")),
+                     bg_video=o.get("bg", ""), bg_ratio=int(o.get("bg_ratio", 58)),
                      status="queued", version=0)
             if o.get("look"):
                 c.update(look=o["look"], template=o.get("template", ""))
@@ -1540,6 +1623,281 @@ def _run_job(job):
     del audio
 
 
+def _movie_words(job, video_path: Path, lo_s: float, hi_s: float, speech: str, need_loudness: bool = False):
+    """Obtain `(words, loudness_db)` for Movie Studio, preferring embedded MKV/MP4 subtitles when `use_subs` is enabled."""
+    d = Path(job["dir"])
+    o = job["options"]
+    words = []
+    used_subs = False
+    if o.get("use_subs", True):
+        _set(job, stage="Checking the movie's embedded subtitles", progress=max(job["progress"], 0.16))
+        sub_words, chosen_sub = subs.extract_words(video_path, d, lang=speech, lo_sec=lo_s, hi_sec=hi_s)
+        if sub_words:
+            words = sub_words
+            used_subs = True
+            job["transcript_from"] = f"subtitles ({chosen_sub.get('lang', 'sub')})"
+            job["lang"] = chosen_sub.get("lang") if chosen_sub and chosen_sub.get("lang") != "und" else speech
+            (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
+            _set(job, stage="Read the movie's subtitles", word_count=len(words), progress=max(job["progress"], 0.35))
+
+    db_arr = None
+    if not used_subs or need_loudness:
+        wav = d / "movie_audio.wav"
+        try:
+            _set(job, stage="Reading the movie audio" if used_subs else "Extracting audio for speech-to-text",
+                 progress=max(job["progress"], 0.20))
+            media.extract_audio(video_path, wav)
+            audio = media.load_audio(wav)
+        finally:
+            wav.unlink(missing_ok=True)
+        a0 = int(lo_s * 16000)
+        b0 = min(len(audio), int(hi_s * 16000)) if hi_s else len(audio)
+        if need_loudness:
+            db_arr = media.loudness_per_second(audio[a0:b0])
+        if not used_subs and (o.get("captions", True) or o.get("mode") in ("highlights", "recap")):
+            if whisper_asr.known(speech) and not whisper_asr.ready():
+                _set(job, stage=f"Getting the Whisper model ({whisper_asr.status()['size_mb']} MB, one time)")
+                whisper_asr.ensure()
+            elif speech == fetch_model.DEFAULT and not transcribe.model_ready() and not transcribe.REMOTE:
+                _set(job, stage="Getting the English speech model (480 MB, one time)")
+                fetch_model.ensure()
+            step = BLOCK * 16000
+            blocks = [(x, min(b0, x + step)) for x in range(a0, b0, step)] or [(a0, b0)]
+            for bi, (ba, bb) in enumerate(blocks):
+                _set(job, stage=f"Transcribing part {bi + 1} of {len(blocks)}",
+                     progress=max(job["progress"], 0.22 + 0.28 * (bi / max(1, len(blocks)))))
+                bw = transcribe.transcribe(audio[ba:bb], lang=speech)
+                shift = ba / 16000.0
+                words += [dict(w, s=round(w["s"] + shift, 2), e=round(w["e"] + shift, 2)) for w in bw]
+            job["transcript_from"] = "own"
+            job["lang"] = speech
+            (d / "words.json").write_text(json.dumps(words), encoding="utf-8")
+        del audio
+    return words, db_arr
+
+
+def _run_movie(job):
+    """Execute a Movie Studio job (`mode`: `split`, `highlights`, or `recap`)."""
+    d = Path(job["dir"])
+    o = job["options"]
+    src = job["source"]
+    mode = o.get("mode", "split")
+    t0 = time.time()
+    job.setdefault("started_at", t0)
+    resuming = bool(job.pop("resume", False))
+    usage.set_context(job.get("creator"), job.get("title") or src.get("name") or "Movie")
+    _set(job, status="running", stage="Opening the movie", progress=0.04, error=None)
+
+    # 1. Obtain full local video file
+    if src["type"] == "url":
+        meta = media.info(src["url"])
+        if meta["kind"] != "video":
+            raise RuntimeError("Paste a single video link, not a channel or playlist.")
+        if meta["is_live"]:
+            raise RuntimeError("Live streams cannot be opened in Movie Studio. Stop or finish the stream first.")
+        _set(job, title=meta["title"], uploader=meta["uploader"], duration=meta["duration"], stage="Downloading video")
+        if not job.get("thumb") and media.save_thumb(d, url=src["url"]):
+            _set(job, thumb=True)
+        existing = job.get("source_path")
+        video_path = Path(existing) if existing and Path(existing).is_file() else media.download(
+            src["url"], d, int(o.get("quality") or 1080)
+        )
+    else:
+        video_path = Path(src["path"])
+        if not video_path.is_file() and job.get("source_path") and Path(job["source_path"]).is_file():
+            video_path = Path(job["source_path"])
+        if not video_path.is_file():
+            raise RuntimeError("The uploaded movie file is missing.")
+        if not job.get("thumb") and media.save_thumb(d, video=video_path):
+            _set(job, thumb=True)
+
+    info = media.probe(video_path)
+    dur = float(info["duration"])
+    _set(job, source_path=str(video_path), width=info["width"], height=info["height"], duration=dur, progress=0.12)
+    lo_s = max(0.0, float(o.get("range_start") or 0.0))
+    hi_s = min(dur, float(o["range_end"])) if o.get("range_end") else dur
+    if hi_s - lo_s < 3.0:
+        raise RuntimeError("The chosen part of the movie must be at least 3 seconds long.")
+    raw_lang = o.get("lang")
+    speech = raw_lang if (fetch_model.known(raw_lang) or whisper_asr.known(raw_lang)) else fetch_model.DEFAULT
+    clips_dir = d / "clips"
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    mtitle = job.get("title") or Path(src.get("name") or "Movie").stem
+
+    # ---------------------------------------------------------------- Mode A: Split into separate parts
+    if mode == "split":
+        fast = bool(o.get("fast_copy"))
+        words = []
+        if not fast and o.get("captions", True):
+            words, _ = _movie_words(job, video_path, lo_s, hi_s, speech, need_loudness=False)
+        cut_times = []
+        if not fast and o.get("snap_cuts", True) and (hi_s - lo_s) <= 3600:
+            _set(job, stage="Finding camera cuts", progress=max(job["progress"], 0.36))
+            cut_times = scenes.cuts(video_path, lo_s, hi_s, cache_dir=d)
+
+        if o.get("ranges"):
+            parts = movie.parse_ranges(o["ranges"], dur)
+            if not fast and o.get("snap_cuts", True):
+                for p in parts:
+                    nc = cut_times or scenes.cuts(video_path, max(0.0, p["start"] - 1.5), min(dur, p["end"] + 1.5), cache_dir=d)
+                    ps, pe = scenes.snap_range(p["start"], p["end"], nc, duration=dur, min_len=2.0)
+                    p.update(start=ps, end=pe, duration=round(pe - ps, 2))
+        else:
+            parts = movie.every(dur, float(o.get("every_min") or 3.0), lo=lo_s, hi=hi_s, words=words, cut_times=cut_times)
+
+        done_by_id = {c["id"]: c for c in (job.get("clips") or []) if resuming and c.get("status") == "done"}
+        job["clips"] = []
+        for p in parts:
+            cid = f"part{p['index']:02d}"
+            if cid in done_by_id:
+                job["clips"].append(done_by_id[cid])
+            else:
+                job["clips"].append({
+                    "id": cid,
+                    "start": p["start"],
+                    "end": p["end"],
+                    "score": 0,
+                    "asked": True,
+                    "hook": o.get("hook_text") or (p["label"] if p["label"] != f"Part {p['index']}" else ""),
+                    "title": f"{mtitle} — {p['label']}"[:100],
+                    "description": o.get("description_text") or f"{p['label']} of {mtitle}",
+                    "hashtags": ["movie", f"part{p['index']}"],
+                    "style": o.get("style", "bounce"),
+                    "layout": "bgsplit" if o.get("bg") else o.get("layout", "blur"),
+                    "captions": False if fast else o.get("captions", True),
+                    "bg_video": o.get("bg", ""),
+                    "bg_ratio": int(o.get("bg_ratio", 58)),
+                    "status": "queued",
+                    "version": 0,
+                })
+        save(job)
+
+        total_p = len(parts)
+        for p, clip in zip(parts, job["clips"]):
+            if job.get("cancel_asked"):
+                raise Cancelled()
+            if clip.get("status") == "done":
+                continue
+            idx = p["index"]
+            _set(job, stage=f"Making Part {idx} of {total_p}",
+                 progress=round(0.40 + 0.56 * ((idx - 1) / max(1, total_p)), 3))
+            clip["status"] = "rendering"
+            save(job)
+            got = movie.render_part(
+                video_path, clips_dir, clip["id"], p, total_p, o, words,
+                info["width"], info["height"], movie_title=mtitle,
+            )
+            clip.update(got, status="done", version=clip.get("version", 0) + 1, made_at=time.time(), error=None)
+            (clips_dir / f"{clip['id']}.json").write_text(
+                json.dumps({k: clip.get(k) for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}, indent=1),
+                encoding="utf-8",
+            )
+            save(job)
+            for fn in on_clip_ready:
+                try:
+                    fn(job, clip)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+
+        _set(job, status="done", stage="Done", progress=1.0, took=round(time.time() - t0))
+        return
+
+    # ---------------------------------------------------------------- Mode B & C: AI Highlights / AI Narrated Recap
+    words, db_arr = _movie_words(job, video_path, lo_s, hi_s, speech, need_loudness=True)
+    rel_words = [dict(w, s=round(w["s"] - lo_s, 2), e=round(w["e"] - lo_s, 2))
+                 for w in words if lo_s - 0.1 <= w["s"] <= hi_s + 0.1]
+    notes: list[str] = []
+    aspects = o.get("aspects") or ["9:16"]
+    primary_aspect = aspects[0]
+    target_sec = float(o.get("target_sec") or (60 if primary_aspect == "9:16" else 180))
+
+    _set(job, stage="Picking the best story scenes with AI", progress=0.52)
+    story = brain.pick_story(
+        rel_words, db_arr, hi_s - lo_s, mtitle, target_sec=target_sec,
+        mode=mode, aspect=primary_aspect, on_note=notes.append,
+        video_src=video_path if o.get("vision", True) else None, shift=lo_s,
+    )
+    job["ai"] = {**(story.get("ai") or {}), "log": notes[-5:], "note": ""}
+
+    # Shift scenes back to absolute source timestamps and snap to camera cuts
+    abs_scenes = []
+    for sc in story["scenes"]:
+        sa = round(sc["start"] + lo_s, 2)
+        sb = round(min(dur, sc["end"] + lo_s), 2)
+        if o.get("snap_cuts", True):
+            nc = scenes.cuts(video_path, max(0.0, sa - 1.5), min(dur, sb + 1.5), cache_dir=d)
+            sa, sb = scenes.snap_range(sa, sb, nc, duration=dur, min_len=2.2)
+        abs_scenes.append({**sc, "start": sa, "end": sb})
+    job["scenes"] = abs_scenes
+
+    job["clips"] = []
+    for asp in aspects:
+        tag = "916" if asp == "9:16" else "169"
+        cid = f"{mode}-{tag}"
+        label_asp = "Vertical 9:16" if asp == "9:16" else "Widescreen 16:9"
+        job["clips"].append({
+            "id": cid,
+            "start": abs_scenes[0]["start"],
+            "end": abs_scenes[-1]["end"],
+            "score": 90,
+            "asked": True,
+            "aspect": asp,
+            "hook": o.get("hook_text") or story.get("hook") or "",
+            "title": (f"{story['title']} ({label_asp})" if len(aspects) > 1 else story["title"])[:100],
+            "description": o.get("description_text") or story.get("description") or "",
+            "hashtags": story.get("hashtags") or ["movie", mode],
+            "highlight_words": story.get("highlight_words") or [],
+            "style": o.get("style", "bounce"),
+            "layout": "bgsplit" if (o.get("bg") and asp == "9:16") else o.get("layout", "blur"),
+            "captions": o.get("captions", True),
+            "bg_video": o.get("bg", "") if asp == "9:16" else "",
+            "bg_ratio": int(o.get("bg_ratio", 58)),
+            "status": "queued",
+            "version": 0,
+        })
+    save(job)
+
+    for idx, (asp, clip) in enumerate(zip(aspects, job["clips"]), 1):
+        if job.get("cancel_asked"):
+            raise Cancelled()
+        _set(
+            job,
+            stage=(f"Narrating & stitching {asp} video" if mode == "recap" else f"Stitching {asp} highlight video")
+            + (f" ({idx}/{len(aspects)})" if len(aspects) > 1 else ""),
+            progress=round(0.68 + 0.28 * ((idx - 1) / max(1, len(aspects))), 3),
+        )
+        clip["status"] = "rendering"
+        save(job)
+        stitched = movie.stitch(
+            video_path, abs_scenes, clips_dir, clip["id"], asp, o, words,
+            info["width"], info["height"], story_meta=story, voice_mode=(mode == "recap"),
+        )
+        # Store `start=0, end=stitched['duration']` for UI badge display while keeping source span in `source_span`
+        clip.update(
+            file=stitched["file"],
+            cover=stitched["cover"],
+            source_span=[abs_scenes[0]["start"], abs_scenes[-1]["end"]],
+            start=0.0,
+            end=stitched["duration"],
+            status="done",
+            version=1,
+            made_at=time.time(),
+            error=None,
+        )
+        (clips_dir / f"{clip['id']}.json").write_text(
+            json.dumps({k: clip.get(k) for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}, indent=1),
+            encoding="utf-8",
+        )
+        save(job)
+        for fn in on_clip_ready:
+            try:
+                fn(job, clip)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+
+    _set(job, status="done", stage="Done", progress=1.0, took=round(time.time() - t0))
+
+
 def _worker(quick_only=False):
     while True:
         kind, a, cid = _q.get(quick_only)
@@ -1557,7 +1915,10 @@ def _worker(quick_only=False):
         token = ctx._uid.set(job["user"])  # everything this job does runs as its owner
         try:
             if kind == "job":
-                _run_job(job)
+                if job.get("kind") == "movie":
+                    _run_movie(job)
+                else:
+                    _run_job(job)
             else:
                 clip = next(c for c in job["clips"] if c["id"] == cid)
                 try:
