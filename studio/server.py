@@ -618,7 +618,7 @@ def asset(name: str):
     if not re.fullmatch(r"[\w\-]+\.(js|css)", name) or not (WEB / name).is_file():
         raise HTTPException(404)
     mime = "text/css" if name.endswith(".css") else "text/javascript"
-    return FileResponse(WEB / name, media_type=mime, headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"})
+    return FileResponse(WEB / name, media_type=mime, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico")

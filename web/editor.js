@@ -1704,19 +1704,38 @@
         </section>
       </div>`;
 
-    // Sync vertical scroll between track headers and timeline canvas, and lock outer page scroll
+    // Sync vertical scroll between track headers and timeline canvas, and lock outer page scroll completely
     const sc = document.getElementById("oc_tl_scroll");
     const hd = document.getElementById("oc_tl_heads");
     if (sc && hd) {
       sc.addEventListener("scroll", () => { hd.scrollTop = sc.scrollTop; });
+      sc.addEventListener("wheel", e => {
+        // Horizontal wheel or Shift+wheel scrolls horizontally across timeline; plain vertical wheel stays locked unless tracks overflow
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+          e.preventDefault();
+          sc.scrollLeft += (e.deltaX || e.deltaY);
+          return;
+        }
+        if (sc.scrollHeight <= sc.clientHeight + 2) {
+          e.preventDefault();
+        }
+      }, { passive: false });
       hd.addEventListener("wheel", e => {
         e.preventDefault();
-        sc.scrollTop += e.deltaY;
+        if (sc.scrollHeight > sc.clientHeight + 2) sc.scrollTop += e.deltaY;
       }, { passive: false });
     }
     const ocRoot = container.querySelector("#oc_root");
     ocRoot?.addEventListener("wheel", e => {
-      if (!e.target.closest(".oc-drawer, .oc-insp, .oc-rail, .oc-tl-scroll, .oc-tl-heads, .oc-list")) {
+      const pane = e.target.closest(".oc-drawer, .oc-insp, .oc-rail, .oc-list");
+      if (pane) {
+        // Keep scroll strictly inside the pane; prevent scroll chaining when hitting top/bottom
+        const atTop = pane.scrollTop <= 0 && e.deltaY < 0;
+        const atBot = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 && e.deltaY > 0;
+        if (atTop || atBot) e.preventDefault();
+        return;
+      }
+      if (!e.target.closest(".oc-tl-scroll, .oc-tl-heads")) {
         e.preventDefault();
       }
     }, { passive: false });

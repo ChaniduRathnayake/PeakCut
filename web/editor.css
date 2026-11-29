@@ -5,52 +5,55 @@
 
 main.oc-lock,
 main:has(.oc-studio) {
+  position: relative !important;
   display: flex;
   flex-direction: column;
   overflow: hidden !important;
   overscroll-behavior: none;
   scrollbar-gutter: auto;
+  background: var(--frame);
 }
 
-main:has(.oc-studio) .topbar {
-  flex: 0 0 auto;
-  padding: 6px 18px;
-  min-height: 46px;
-}
-
-main:has(.oc-studio) #vbanner:not(:empty),
-main:has(.oc-studio) #heroSlot:not(:empty) {
-  flex: 0 0 auto;
+/* Hide the white page topbar/banners completely on the Timeline Editor page so the editor fills the whole frame */
+main.oc-lock .topbar,
+main:has(.oc-studio) .topbar,
+main.oc-lock #vbanner,
+main:has(.oc-studio) #vbanner,
+main.oc-lock #heroSlot,
+main:has(.oc-studio) #heroSlot {
+  display: none !important;
 }
 
 main.oc-lock .content,
 main:has(.oc-studio) .content,
 #oc_mount {
+  position: relative;
   flex: 1 1 0;
+  width: 100%;
+  height: 100%;
   min-height: 0;
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-}
-
-main.oc-lock .content,
-main:has(.oc-studio) .content {
-  padding: 0 10px 10px;
-  max-width: none;
+  overflow: hidden !important;
 }
 
 .oc-studio {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
+  width: 100%;
   height: 100%;
   max-height: 100%;
   min-height: 0;
-  border: 1px solid var(--line);
+  border: 1px solid var(--frame-line);
   border-radius: var(--r-lg);
   background: var(--frame);
   color: var(--frame-text);
-  overflow: hidden;
+  overflow: hidden !important;
   user-select: none;
 }
 
@@ -567,7 +570,7 @@ main:has(.oc-studio) .content {
 
 /* ---- Bottom Multi-Track Timeline */
 .oc-tl-panel {
-  flex: 0 0 clamp(185px, 33%, 250px);
+  flex: 0 0 clamp(210px, 38%, 315px);
   min-height: 0;
   display: flex;
   flex-direction: column;
