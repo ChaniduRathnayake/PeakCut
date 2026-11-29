@@ -22,6 +22,9 @@ def _places() -> list:
     """Folders ffmpeg is usually installed into, for when it is not on the PATH of this running program."""
     root = Path(__file__).resolve().parent.parent
     out = [root / "ffmpeg" / "bin", root / "bin", root]
+    ff_win = root / "tools" / "ffmpeg-win"
+    if ff_win.is_dir():
+        out += [p.parent for p in ff_win.rglob("ffmpeg.exe")]
     env = os.environ.get
     if env("PEAKCUT_FFMPEG_DIR"):                    # the folder that holds ffmpeg, if it lives somewhere unusual
         out.insert(0, Path(env("PEAKCUT_FFMPEG_DIR")))

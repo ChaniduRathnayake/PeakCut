@@ -62,6 +62,13 @@ fi
 
 echo "Using Python: $("$PY" --version)"
 
+if [ -x .venv/bin/python ]; then
+  if ! .venv/bin/python -c "import sys" >/dev/null 2>&1; then
+    echo "Existing .venv belongs to another Mac/folder — rebuilding clean .venv..."
+    rm -rf .venv
+  fi
+fi
+
 if [ ! -x .venv/bin/python ]; then
   echo "Creating virtual environment (.venv)..."
   "$PY" -m venv .venv
@@ -69,7 +76,7 @@ fi
 
 echo "Installing Python packages..."
 .venv/bin/python -m pip install --upgrade pip -q
-.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
 
 echo "Checking English speech model (about 480 MB on first run)..."
 .venv/bin/python -m studio.fetch_model

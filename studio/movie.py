@@ -164,9 +164,32 @@ def every(duration: float, minutes: float, overlap: float = 0.0, lo: float = 0.0
     return parts
 
 
+def _seek_pair(start_sec: float) -> tuple[list[str], list[str]]:
+    """Two-stage fast + frame-accurate seek: coarse keyframe jump 3s before `start_sec` (before `-i`),
+    followed by exact frame decode `rem` seconds (after `-i`)."""
+    s = max(0.0, float(start_sec))
+    pre = max(0.0, round(s - 3.0, 3))
+    rem = round(s - pre, 3)
+    before = ["-ss", f"{pre:.3f}"] if pre > 0 else []
+    after = ["-ss", f"{rem:.3f}"] if rem > 0 else []
+    return before, after
+
+
+def _has_audio_stream(src: Path) -> bool:
+    try:
+        out = media.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0",
+             "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(src)],
+            timeout=20,
+        )
+        return bool(out.strip())
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def render_part(src: Path, out_dir: Path, name: str, part: dict, total_parts: int,
                 opts: dict, words: list[dict], src_w: int, src_h: int, movie_title: str = "") -> dict:
-    """Render one movie split part via either stream-copy (`fast_copy`) or full styled GPU encode."""
+    """Render one movie split part via either fast original-frame GPU cut (`fast_copy`) or full styled GPU encode."""
     out_dir.mkdir(parents=True, exist_ok=True)
     a, b = float(part["start"]), float(part["end"])
     dur = max(0.5, b - a)
@@ -177,28 +200,15 @@ def render_part(src: Path, out_dir: Path, name: str, part: dict, total_parts: in
     if opts.get("fast_copy"):
         mp4 = out_dir / f"{name}.mp4"
         jpg = out_dir / f"{name}.jpg"
-        tmp = out_dir / f"{name}.tmp.mp4"
-        copied = False
-        try:
-            media.run(
-                ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.2f}", "-to", f"{b:.2f}", "-i", str(src),
-                 "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart",
-                 "-avoid_negative_ts", "make_zero", str(tmp)],
-                timeout=900,
-            )
-            if tmp.is_file() and tmp.stat().st_size > 1000:
-                tmp.replace(mp4)
-                copied = True
-        except Exception:  # noqa: BLE001 - e.g. MKV VP9/DTS stream incompatible with MP4 container -> GPU re-encode
-            tmp.unlink(missing_ok=True)
-        if not copied:
-            render.encode(
-                ["ffmpeg", "-y", "-v", "error", "-ss", f"{a:.2f}", "-t", f"{dur:.2f}", "-i", str(src),
-                 "-map", "0:v:0", "-map", "0:a:0?"],
-                ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"],
-                str(mp4),
-                timeout=1800,
-            )
+        pre_ss, post_ss = _seek_pair(a)
+        # Frame-exact GPU cut at original resolution (avoids 5-10s keyframe drift of raw `-c copy`)
+        render.encode(
+            ["ffmpeg", "-y", "-v", "error", *pre_ss, "-i", str(src), *post_ss, "-t", f"{dur:.3f}",
+             "-map", "0:v:0", "-map", "0:a:0?"],
+            ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"],
+            str(mp4),
+            timeout=1800,
+        )
         cov_t = min(1.0, dur / 2.0)
         media.run(
             ["ffmpeg", "-y", "-v", "error", "-ss", f"{cov_t:.2f}", "-i", str(mp4),
@@ -321,14 +331,22 @@ def stitch(src: Path, segments: list[dict], out_dir: Path, name: str, aspect: st
             f"scale={seg_w}:{seg_h}:force_original_aspect_ratio=increase,crop={seg_w}:{seg_h},setsar=1[vout]"
             if use_bg else _seg_visual_filter(aspect, fw, fh, opts.get("layout", "blur"))
         )
+        has_aud = _has_audio_stream(src)
         for idx, seg in enumerate(segments):
             s0, e0 = float(seg["start"]), float(seg["end"])
             sdur = max(0.6, e0 - s0)
             seg_mp4 = work / f"seg_{idx:03d}.mp4"
+            v_trim_graph = v_graph.replace("[0:v]", f"[0:v]trim=0:{sdur:.3f},setpts=PTS-STARTPTS,", 1)
+            if has_aud:
+                in_args = ["-accurate_seek", "-ss", f"{s0:.3f}", "-t", f"{sdur:.3f}", "-i", str(src)]
+                a_graph = f";[0:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{sdur:.3f},asetpts=PTS-STARTPTS[aout]"
+            else:
+                in_args = ["-accurate_seek", "-ss", f"{s0:.3f}", "-t", f"{sdur:.3f}", "-i", str(src),
+                           "-f", "lavfi", "-t", f"{sdur:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+                a_graph = f";[1:a:0]aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{sdur:.3f},asetpts=PTS-STARTPTS[aout]"
             render.encode(
-                ["ffmpeg", "-y", "-v", "error", "-ss", f"{s0:.2f}", "-t", f"{sdur:.2f}", "-i", str(src),
-                 "-filter_complex",
-                 v_graph + f";[0:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{sdur:.3f},asetpts=PTS-STARTPTS[aout]",
+                ["ffmpeg", "-y", "-v", "error", *in_args,
+                 "-filter_complex", v_trim_graph + a_graph,
                  "-map", "[vout]", "-map", "[aout]"],
                 ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"],
                 str(seg_mp4),

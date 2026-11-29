@@ -51,6 +51,7 @@ WIN_ONLY = (
     "start.bat",
     "Launcher.bat",
     "requirements-gpu.txt",
+    "tools/win_setup.ps1",
 )
 
 MAC_ONLY_PREFIXES = ("PeakCut.app/",)

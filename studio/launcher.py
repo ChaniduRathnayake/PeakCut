@@ -63,6 +63,41 @@ static class PeakCutLauncher
         return "\"" + a.Replace("\"", "\\\"") + "\"";
     }
 
+    static bool PythonWorks(string pyExe, string root)
+    {
+        if (!File.Exists(pyExe)) return false;
+        try
+        {
+            // Check pyvenv.cfg home directory exists on THIS PC first (fast & avoids broken-stub popups)
+            string cfg = Path.Combine(root, ".venv", "pyvenv.cfg");
+            if (File.Exists(cfg))
+            {
+                foreach (string line in File.ReadAllLines(cfg))
+                {
+                    int eq = line.IndexOf('=');
+                    if (eq > 0 && line.Substring(0, eq).Trim().Equals("home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string homeDir = line.Substring(eq + 1).Trim();
+                        if (!Directory.Exists(homeDir)) return false;
+                    }
+                }
+            }
+            ProcessStartInfo chk = new ProcessStartInfo();
+            chk.FileName = pyExe;
+            chk.Arguments = "-c \"import sys\"";
+            chk.WorkingDirectory = root;
+            chk.UseShellExecute = false;
+            chk.CreateNoWindow = true;
+            using (Process p = Process.Start(chk))
+            {
+                if (p == null) return false;
+                if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return false; }
+                return p.ExitCode == 0;
+            }
+        }
+        catch { return false; }
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -94,16 +129,18 @@ static class PeakCutLauncher
             string argTail = "";
             foreach (string a in args) { argTail += " " + QuoteArg(a); }
 
+            bool venvOk = PythonWorks(py, root);
+
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.WorkingDirectory = root;
-            if (File.Exists(pyw))
+            if (venvOk && File.Exists(pyw))
             {
                 psi.FileName = pyw;
                 psi.Arguments = "-m studio.launcher" + argTail;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
             }
-            else if (File.Exists(py))
+            else if (venvOk && File.Exists(py))
             {
                 psi.FileName = py;
                 psi.Arguments = "-m studio.launcher" + argTail;
@@ -112,8 +149,9 @@ static class PeakCutLauncher
             }
             else if (File.Exists(setup))
             {
+                // .venv is missing OR was copied from another PC: run setup.bat in a visible console to set up / repair!
                 psi.FileName = "cmd.exe";
-                psi.Arguments = "/c \"" + setup + "\"";
+                psi.Arguments = "/c call \"" + setup + "\"";
                 psi.UseShellExecute = true;
             }
             else
@@ -358,7 +396,8 @@ def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False, fo
         try:
             cs_file = tmp_dir / "PeakCutLauncher.cs"
             cs_file.write_text(_WIN_LAUNCHER_CS, encoding="utf-8")
-            cmd = [csc, "/nologo", "/target:winexe", "/optimize+", f"/out:{exe_out}"]
+            # /debug- + /deterministic ensures zero host-PC PDB paths or random timestamps are embedded in PeakCut.exe
+            cmd = [csc, "/nologo", "/target:winexe", "/optimize+", "/debug-", f"/out:{exe_out}"]
             if ico.is_file():
                 cmd.append(f"/win32icon:{ico}")
             cmd.append(str(cs_file))
@@ -366,6 +405,8 @@ def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False, fo
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, creationflags=flags)
             if r.returncode == 0 and exe_out.is_file():
                 created.append(exe_out)
+            elif r.stderr or r.stdout:
+                print(f"[PeakCut] csc.exe warning: {(r.stderr or r.stdout).strip()[:300]}", flush=True)
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -773,12 +814,13 @@ def main(argv=None):
         if _flag in argv[:-1]:
             os.environ[_name] = argv[argv.index(_flag) + 1]
     if "--make-app" in argv:
+        rebuild = "--rebuild" in argv
         if os.name == "nt":
-            made = build_windows_app(install_shortcuts=("--shortcuts" in argv))
+            made = build_windows_app(install_shortcuts=("--shortcuts" in argv), force=rebuild)
             for item in made:
                 print(f"Created Windows launcher: {item}")
         else:
-            app = build_mac_app()
+            app = build_mac_app(force=rebuild)
             print(f"Created macOS app bundle: {app}")
         return 0
     port = int(argv[argv.index("--port") + 1]) if "--port" in argv else config.PORT

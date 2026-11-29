@@ -916,7 +916,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
     else:
         audio_args = ["-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
 
-    base = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{dur:.2f}", "-i", str(src), *more,
+    base = ["ffmpeg", "-y", "-v", "error", "-accurate_seek", "-ss", f"{float(start):.3f}", "-t", f"{dur:.3f}", "-i", str(src), *more,
             "-filter_complex", fc, "-map", f"[{last}]", *audio_args]
     for k, v in (meta or {}).items():
         if v:

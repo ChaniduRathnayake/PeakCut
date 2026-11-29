@@ -1737,9 +1737,10 @@ def _run_movie(job):
 
         if o.get("ranges"):
             parts = movie.parse_ranges(o["ranges"], dur)
-            if not fast and o.get("snap_cuts", True):
+            # Only snap manual user-typed timeframes if the user explicitly enabled `snap_cuts` in options
+            if not fast and o.get("snap_cuts_manual"):
                 for p in parts:
-                    nc = cut_times or scenes.cuts(video_path, max(0.0, p["start"] - 1.5), min(dur, p["end"] + 1.5), cache_dir=d)
+                    nc = cut_times or scenes.cuts(video_path, max(0.0, p["start"] - 1.0), min(dur, p["end"] + 1.0), cache_dir=d)
                     ps, pe = scenes.snap_range(p["start"], p["end"], nc, duration=dur, min_len=2.0)
                     p.update(start=ps, end=pe, duration=round(pe - ps, 2))
         else:

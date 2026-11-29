@@ -29,6 +29,7 @@ Thumbs.db
 .DS_Store
 PeakCut.app/Icon?
 Releases/
+tools/ffmpeg-win/
 
 # ---- Python
 __pycache__/

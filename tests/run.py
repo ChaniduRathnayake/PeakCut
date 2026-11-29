@@ -116,7 +116,8 @@ def main() -> int:
                 ("follow-the-speaker face tracking layout", ["tests/test_reframe.py"]),
                 ("Facebook Page Reels and X OAuth2 PKCE video posting", ["tests/test_social_fb_x.py"]),
                 ("Whisper 99-lang ASR, Vision AI, jump-cuts, zoom, B-roll, BGM/SFX and launcher", ["tests/test_pro_features.py"]),
-                ("OpenCut multi-track timeline editor, keyframes, masks, LUTs and GPU export", ["tests/test_opencut.py"])]
+                ("OpenCut multi-track timeline editor, keyframes, masks, LUTs and GPU export", ["tests/test_opencut.py"]),
+                ("Movie Studio scene cutting, -copyts camera cuts, stitch & cross-PC portability", ["tests/test_movie_and_portable.py"])]
         for name, args in runs:
             print(f"\n=== {name} ===", flush=True)
             r = subprocess.run([sys.executable, *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")

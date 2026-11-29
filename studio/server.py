@@ -779,8 +779,19 @@ def status(request: Request):
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) and (accounts.app_open(p) or bool(getattr(me_, "is_admin", False))) for p in accounts.PLATFORM_NAMES}, "open": {p: accounts.can_connect(p) and accounts.app_open(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS, "speech": _speech_brief(),
             "whisper": _whisper_brief(), "bgm_tracks": _bgm_brief(), "pexels": _pexels_brief(),
+            "backgrounds": _backgrounds_brief(), "voices": _voices_brief(),
             "cap_langs": brain.CAP_LANGS,
             "waiting_posts": posting.waiting(), "posted_posts": posting.posted(), "release": config.RELEASE}
+
+
+def _backgrounds_brief() -> list:
+    from . import background
+    return background.list_backgrounds()
+
+
+def _voices_brief() -> dict:
+    from . import narrate
+    return narrate.voices_public()
 
 
 def _bgm_brief() -> list:
@@ -1139,7 +1150,13 @@ def upload_start(body: dict = Body(...)):
     _need_verified()
     _job_slots()
     _quota()
-    _need_ai()                                   # no working AI key, no clipping
+    kind = "movie" if body.get("kind") == "movie" else "video"
+    opts = body.get("options") if isinstance(body.get("options"), dict) else {}
+    if kind == "movie":
+        if str(opts.get("mode") or "split").strip().lower() in ("highlights", "recap"):
+            _need_ai()
+    else:
+        _need_ai()                                   # no working AI key, no clipping
     _throttle("upstart:" + ctx.uid(), 30, 600)
     name, ext = _upload_name(body.get("name"))
     if ext not in VIDEO_TYPES:
@@ -1154,11 +1171,13 @@ def upload_start(body: dict = Body(...)):
     creator = str(body.get("creator") or "")
     if creator and not creators.get(creator):
         raise HTTPException(404, "No such streamer")
-    opts = body.get("options") if isinstance(body.get("options"), dict) else {}
     try:
-        jobs.clean_options(opts)                 # refused now rather than after the whole file has been sent
-    except (ValueError, TypeError):
-        raise HTTPException(400, "Those options aren't valid.")
+        if kind == "movie":
+            jobs.clean_movie_options(opts)
+        else:
+            jobs.clean_options(opts)                 # refused now rather than after the whole file has been sent
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e) if kind == "movie" else "Those options aren't valid.")
     _up_sweep()
     # Only uploads still moving count. One that got no piece for 15 minutes was abandoned (tab closed, page reloaded,
     # browser froze before the last step): it is dropped here, or it would block new uploads for hours.
@@ -1180,7 +1199,7 @@ def upload_start(body: dict = Body(...)):
     d = _up_root() / f"up-{upid}"
     d.mkdir()
     meta = {"user": ctx.uid(), "name": name, "ext": ext, "size": size, "part": part, "parts": -(-size // part),
-            "options": opts, "creator": creator, "t": time.time()}
+            "options": opts, "creator": creator, "kind": kind, "t": time.time()}
     (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     return {"id": upid, "part": part, "parts": meta["parts"]}
 
@@ -1227,9 +1246,9 @@ def upload_finish(upid: str):
             with _create_lock:
                 _job_slots()
                 job = jobs.create({"type": "file", "path": "", "name": meta["name"]}, meta["options"], enqueue=False,
-                                  creator=meta["creator"] or None)
-        except (ValueError, TypeError):
-            raise HTTPException(400, "Those options aren't valid.")
+                                  creator=meta["creator"] or None, kind=meta.get("kind") or "video")
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
         dest = jobs.job_dir(job["id"]) / ("source" + meta["ext"])
         try:
             with dest.open("wb") as out:
@@ -1411,6 +1430,121 @@ def pexels_save(request: Request, body: dict = Body(...)):
     out = broll.save_pexels_key(body.get("key") or "")
     ctx.bump()
     return out
+
+
+# ================================================================ Movie Studio & Background Videos
+@app.post("/api/movies/parse-ranges")
+def movie_parse_ranges(body: dict = Body(...)):
+    """Validate user-typed Movie Splitter timeframes (`00:01:30 - 00:03:10 Title`) live in the browser."""
+    from . import movie
+    dur = float(body["duration"]) if body.get("duration") else None
+    try:
+        parts = movie.parse_ranges(str(body.get("ranges") or ""), dur)
+        return {"ok": True, "parts": parts}
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "parts": []}
+
+
+@app.post("/api/movies/url")
+def movie_from_url(body: dict = Body(...)):
+    """Start a Movie Studio job (`split`, `highlights`, or `recap`) from a YouTube / video URL."""
+    _need_verified()
+    _job_slots()
+    _quota()
+    url = str(body.get("url") or "").strip()
+    if not url or not re.match(r"^https?://", url, re.I):
+        raise HTTPException(400, "Paste a valid video URL starting with http:// or https://.")
+    opts = body.get("options") if isinstance(body.get("options"), dict) else {}
+    try:
+        cleaned = jobs.clean_movie_options(opts)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    if cleaned.get("mode") in ("highlights", "recap"):
+        _need_ai()
+    _throttle("movieurl:" + ctx.uid(), 30, 600)
+    with _create_lock:
+        _job_slots()
+        job = jobs.create({"type": "url", "url": url, "name": url}, opts, kind="movie")
+    return jobs.public(job)
+
+
+@app.get("/api/jobs/{jid}/zip")
+def download_job_zip(jid: str):
+    """Bundle all finished MP4 clips/parts of a job into a single downloadable `.zip` archive."""
+    import zipfile
+    job = _job_or_404(jid)
+    done = [c for c in job.get("clips", []) if c.get("status") == "done" and c.get("file")]
+    if not done:
+        raise HTTPException(400, "No finished clips or parts are ready to download yet.")
+    clips_dir = Path(job["dir"]) / "clips"
+    safe_title = re.sub(r"[^\w\- ]+", "", str(job.get("title") or "PeakCut")).strip()[:50] or "PeakCut"
+    zip_path = config.TMP_DIR / f"zip-{jid}-{int(time.time())}.zip"
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+        for idx, c in enumerate(done, 1):
+            mp4 = clips_dir / c["file"]
+            if mp4.is_file():
+                lbl = re.sub(r"[^\w\- ]+", "", str(c.get("title") or c["id"])).strip()[:60] or c["id"]
+                zf.write(mp4, arcname=f"{idx:02d} - {lbl}.mp4")
+    return FileResponse(zip_path, media_type="application/zip", filename=f"{safe_title} - Parts.zip")
+
+
+@app.get("/api/voices/{voice_id}/sample")
+async def voice_sample(voice_id: str):
+    """Synthesize and cache a short spoken sample for any Movie Recap narrator voice."""
+    from . import narrate
+    vid = narrate.clean_voice(voice_id)
+    cache_dir = config.TMP_DIR / "voice_samples"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    wav = cache_dir / f"{vid}.wav"
+    if not wav.is_file() or wav.stat().st_size < 1000:
+        sample_line = "In a world on the edge, one moment changes everything."
+        await run_in_threadpool(narrate.speak, sample_line, wav, vid)
+    return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/backgrounds")
+def backgrounds_list(request: Request):
+    _me(request)
+    from . import background
+    return {"backgrounds": background.list_backgrounds()}
+
+
+@app.post("/api/backgrounds/upload")
+async def backgrounds_upload(request: Request, file: UploadFile = File(...)):
+    _admin(request)
+    from . import background
+    data = await file.read((background.MAX_BG_MB + 1) * 1024 * 1024)
+    try:
+        out = await run_in_threadpool(background.save_upload, file.filename or "loop.mp4", data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return out
+
+
+@app.post("/api/backgrounds/pexels")
+async def backgrounds_pexels(request: Request, body: dict = Body(...)):
+    _admin(request)
+    from . import background
+    try:
+        bgs = await run_in_threadpool(background.fetch_pexels, str(body.get("query") or "satisfying"), int(body.get("count") or 4))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"backgrounds": bgs}
+
+
+@app.delete("/api/backgrounds/{bg_id}")
+def backgrounds_delete(request: Request, bg_id: str):
+    _admin(request)
+    from . import background
+    try:
+        bgs = background.delete_background(bg_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    ctx.bump()
+    return {"backgrounds": bgs}
 
 
 # ================================================================ OpenCut multi-track timeline editor

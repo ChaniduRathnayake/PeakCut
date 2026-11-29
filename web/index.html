@@ -2258,7 +2258,7 @@ textarea.cpg-in{height:auto;padding:8px 12px;resize:vertical}.cpg-in:focus{borde
 .fx-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:6px;font-size:12.5px}
 .fx-grid label{display:flex;align-items:center;gap:6px;cursor:pointer}
 </style>
-<link rel="stylesheet" href="/assets/editor.css?v=20261129c">
+<link rel="stylesheet" href="/assets/editor.css?v=20261129d">
 </head>
 <body>
 <div class="app" id="app">
@@ -2286,7 +2286,8 @@ textarea.cpg-in{height:auto;padding:8px 12px;resize:vertical}.cpg-in:focus{borde
 <div class="pop menu" id="acctpop" role="menu" hidden></div>
 
 <script src="/assets/gradient-ascii.js"></script>
-<script src="/assets/editor.js?v=20261129c"></script>
+<script src="/assets/editor.js?v=20261129d"></script>
+<script src="/assets/movies.js?v=20261129d"></script>
 <script>
 /* ============================================================ helpers */
 const $ = (s, r = document) => r.querySelector(s);
@@ -2825,6 +2826,10 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       const tip = [making && `${making} video${making > 1 ? "s" : ""} being made`, rec && `${rec} stream${rec > 1 ? "s" : ""} recording`,
                    redo && `clips being made again in ${redo} video${redo > 1 ? "s" : ""}`].filter(Boolean).join(", ");
       return w ? `<span class="working" title="${tip}"><i></i>${w} working</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""; })()) +
+    nav("movies", navIc("film", "movies"), "Movie Studio", (() => {
+      const n = S.jobs.filter(j => j.kind === "movie").length;
+      return n ? `<span class="count">${n}</span>` : "";
+    })()) +
     nav("editor", navIc("scissors", "editor"), "Timeline Editor") +
     nav("discover", navIc("radio", "discover"), "Streamers", S.creators.length ? `<span class="count" title="Your streamers">${S.creators.length}</span>` : "") +
     nav("campaigns", navIc("money", "campaigns"), "Campaigns", S.mc.list.length ? `<span class="count" title="Your campaigns">${S.mc.list.length}</span>` : "") +
@@ -2845,7 +2850,8 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notifications" aria-label="Notifications${S.status.unread ? `, ${S.status.unread} new` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Home", library:"All videos", editor:"Timeline Editor", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", updates:"What's new"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Home", library:"All videos", movies:"Movie Studio", editor:"Timeline Editor", settings:"Settings", styles:"Styles", usage:"AI", discover:"Streamers", campaigns:"Campaigns", schedule:"Schedule", updates:"What's new"}[S.view] || "", sub = "", act = "";
+  if (S.view === "movies") sub = "Split movies by scenes or intervals, make 9:16 & 16:9 AI story highlights, or create narrated recaps.";
   if (S.view === "editor") sub = "Multi-track video, audio, keyframes, masks, transitions & captions.";
   if (S.view === "usage") sub = "Your AI service and key, and what the AI has been used for.";
   if (S.view === "campaigns") sub = "Brands pay you per view.";
@@ -3515,7 +3521,7 @@ document.addEventListener("change", async e => {
   catch (err) { toast(err.message, "bad"); } finally { b.disabled = false; $(".pv", p).textContent = "Add to a creator"; }
 });
 
-const ROUTES = {overview: "", library: "videos", editor: "editor", settings: "settings", usage: "ai", styles: "styles", discover: "live", campaigns: "campaigns", schedule: "schedule", updates: "updates"};
+const ROUTES = {overview: "", library: "videos", movies: "movies", editor: "editor", settings: "settings", usage: "ai", styles: "styles", discover: "live", campaigns: "campaigns", schedule: "schedule", updates: "updates"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "editor") return "/app/editor" + (tab && tab !== "clips" ? "/" + encodeURIComponent(tab) : "");
@@ -3569,6 +3575,7 @@ function go(v, tab, fromHistory) {
       <p>Paste a link or drop in videos. You get captioned shorts back.</p><div id="add"></div></section>` : "";
   if (v === "overview") { view.innerHTML = `<div id="homeLive"></div><div id="homeCamps"></div><div id="ov"></div>`; drawHomeLive(); loadHomeLive(); drawHomeCamps(); if (!S.cp.rows || Date.now() - (S.cp.at || 0) > 600000) loadCampaigns(); }
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
+  else if (v === "movies") { view.innerHTML = `<div id="mv_mount"></div><div id="jobs"></div>`; window.PeakCutMovies?.mount(); }
   else if (v === "editor") { view.innerHTML = `<div id="oc_mount"></div>`; window.PeakCutEditor?.mount($("#oc_mount"), S.edPid); }
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "usage") { view.innerHTML = `<div id="aikey"></div><div id="usage"></div>`; drawAiKey(); loadUsage(); }
@@ -4241,6 +4248,7 @@ function jobHtml(j) {
   const pic = j.thumbUrl ? `<img src="${esc(j.thumbUrl)}" alt="" loading="lazy">` : j.thumb ? `<img src="/media/${esc(j.id)}/thumb.jpg" alt="" loading="lazy">` : ic(j.source?.type === "file" ? "film" : "link");
   return `<div class="job-head"><div class="jt"><span class="jthumb">${pic}${j.duration ? `<span class="du">${fmt(j.duration)}</span>` : ""}</span><div style="min-width:0"><h3>${esc(j.title || j.source.name)}</h3><p class="sub">${campChip(campOf(j))}${j.video_deleted ? `<span class="pill">Video deleted · clips kept</span> ` : ""}${meta}</p></div></div>
       <div class="row" style="flex-wrap:nowrap;gap:4px">${busy ? "" : `
+        ${j.kind === "movie" && j.clips.filter(c => c.status === "done").length > 1 ? `<a class="btn sm" href="/api/jobs/${esc(j.id)}/zip" download title="Download all parts as a ZIP archive">${ic("down")}ZIP</a>` : ""}
         ${j.clips.some(c => c.status === "done") ? `<button class="btn sm icon ghost" data-act="dlall" data-j="${j.id}" title="Download all clips of this video" aria-label="Download all clips of this video">${ic("down")}</button>` : ""}
         <button class="btn sm icon ghost" data-act="deljob" data-j="${j.id}" title="Delete" aria-label="Delete this video and its clips">${ic("trash")}</button>
         <label class="selck" title="Select this video and its clips"><input type="checkbox" data-sel="j:${j.id}" ${sel().has("j:" + j.id) ? "checked" : ""} aria-label="Select this video"></label>`}</div></div>
@@ -4300,7 +4308,7 @@ function askTyped(title, text, mustType, okLabel) {
 function drawJobs() {
   const root = $("#jobs"); if (!root) return;
   const cid = creatorId();
-  let list = cid ? S.jobs.filter(j => j.creator === cid) : S.jobs;
+  let list = S.view === "movies" ? S.jobs.filter(j => j.kind === "movie") : cid ? S.jobs.filter(j => j.creator === cid) : S.jobs;
   const liveBox = $("#live");
   if (liveBox) { const lj = list.find(j => j.status === "live");
     if (!lj) put(liveBox, "");

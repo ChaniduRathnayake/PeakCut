@@ -35,11 +35,12 @@ def cuts(src: Path, start: float = 0.0, end: float | None = None, threshold: flo
 
     cmd = ["ffmpeg", "-hide_banner", "-nostats"]
     if s0 > 0:
-        cmd += ["-ss", f"{s0:.2f}"]
+        cmd += ["-ss", f"{s0:.3f}"]
     if end is not None and end > s0:
-        cmd += ["-t", f"{end - s0:.2f}"]
+        cmd += ["-to", f"{end:.3f}"]
+    # -copyts preserves exact absolute source PTS even when -ss jumps to an earlier keyframe
     vf = f"scale=320:-2,select='gt(scene\\,{threshold:.2f})',showinfo"
-    cmd += ["-i", str(p), "-an", "-sn", "-vf", vf, "-f", "null", "-"]
+    cmd += ["-copyts", "-i", str(p), "-an", "-sn", "-vf", vf, "-f", "null", "-"]
     try:
         res = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -49,7 +50,12 @@ def cuts(src: Path, start: float = 0.0, end: float | None = None, threshold: flo
     except Exception:  # noqa: BLE001
         return []
 
-    found = sorted({round(s0 + float(m.group(1)), 3) for m in _PTS_TIME_RE.finditer(stderr)})
+    hi_lim = float(end) + 0.05 if end is not None else float("inf")
+    found = sorted({
+        round(float(m.group(1)), 3)
+        for m in _PTS_TIME_RE.finditer(stderr)
+        if s0 - 0.05 <= float(m.group(1)) <= hi_lim
+    })
     # Deduplicate cuts closer than 0.25s (flash frames / fast dissolves)
     deduped: list[float] = []
     for t in found:
@@ -68,7 +74,7 @@ def cuts(src: Path, start: float = 0.0, end: float | None = None, threshold: flo
     return deduped
 
 
-def snap(t: float, cut_times: list[float], window: float = 1.2, side: str = "end") -> float:
+def snap(t: float, cut_times: list[float], window: float = 0.65, side: str = "end") -> float:
     """Snap timestamp `t` to the nearest camera cut within `±window` seconds.
     - `side='start'`: lands ~0.04s after the cut so the incoming shot is clean.
     - `side='end'`: lands `FRAME_PAD` (~2 frames) before the cut so the next shot never flashes at the end."""
@@ -90,7 +96,7 @@ def snap(t: float, cut_times: list[float], window: float = 1.2, side: str = "end
 
 
 def snap_range(start: float, end: float, cut_times: list[float], duration: float | None = None,
-               min_len: float = 2.5, window: float = 1.2) -> tuple[float, float]:
+               min_len: float = 2.5, window: float = 0.65) -> tuple[float, float]:
     """Snap both `(start, end)` to nearby camera cuts while preserving at least `min_len` duration."""
     ns = snap(start, cut_times, window=window, side="start")
     ne = snap(end, cut_times, window=window, side="end")
