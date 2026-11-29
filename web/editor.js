@@ -367,10 +367,10 @@
     }
 
     // Fit CSS display box cleanly into stage wrapper
-    const wrap = cvs.closest(".oc-stage-wrap");
+    const wrap = cvs.closest(".oc-canvas-box") || cvs.closest(".oc-stage-wrap");
     if (wrap) {
-      const maxW = Math.max(180, wrap.clientWidth - 28);
-      const maxH = Math.max(180, wrap.clientHeight - 28);
+      const maxW = Math.max(140, wrap.clientWidth - 8);
+      const maxH = Math.max(140, wrap.clientHeight - 8);
       const ratio = Math.min(maxW / pw, maxH / ph);
       cvs.style.width = Math.round(pw * ratio) + "px";
       cvs.style.height = Math.round(ph * ratio) + "px";
@@ -1627,6 +1627,11 @@
   async function mountEditor(container, requestedPid) {
     if (!container) return;
     OC.mounted = true;
+    const mainEl = document.getElementById("main");
+    if (mainEl) {
+      mainEl.scrollTop = 0;
+      mainEl.classList.add("oc-lock");
+    }
     container.innerHTML = `
       <div class="oc-studio" id="oc_root">
         <div class="oc-top">
@@ -1699,12 +1704,24 @@
         </section>
       </div>`;
 
-    // Sync vertical scroll between track headers and timeline canvas
+    // Sync vertical scroll between track headers and timeline canvas, and lock outer page scroll
     const sc = document.getElementById("oc_tl_scroll");
     const hd = document.getElementById("oc_tl_heads");
-    if (sc && hd) sc.addEventListener("scroll", () => { hd.scrollTop = sc.scrollTop; });
+    if (sc && hd) {
+      sc.addEventListener("scroll", () => { hd.scrollTop = sc.scrollTop; });
+      hd.addEventListener("wheel", e => {
+        e.preventDefault();
+        sc.scrollTop += e.deltaY;
+      }, { passive: false });
+    }
+    const ocRoot = container.querySelector("#oc_root");
+    ocRoot?.addEventListener("wheel", e => {
+      if (!e.target.closest(".oc-drawer, .oc-insp, .oc-rail, .oc-tl-scroll, .oc-tl-heads, .oc-list")) {
+        e.preventDefault();
+      }
+    }, { passive: false });
 
-    wireInteractions(container.querySelector("#oc_root"));
+    wireInteractions(ocRoot);
     try {
       await initOrLoadLatest(requestedPid);
     } catch (err) {
@@ -1715,6 +1732,7 @@
   function unmountEditor() {
     setPlay(false);
     OC.mounted = false;
+    document.getElementById("main")?.classList.remove("oc-lock");
   }
 
   async function openClipInTimeline(jid, cid) {

@@ -3,22 +3,55 @@
    Plain CSS, existing PeakCut warm palette, zero shadows, color-only hover states.
    ============================================================ */
 
+main.oc-lock,
+main:has(.oc-studio) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  scrollbar-gutter: auto;
+}
+
+main:has(.oc-studio) .topbar {
+  flex: 0 0 auto;
+  padding: 6px 18px;
+  min-height: 46px;
+}
+
+main:has(.oc-studio) #vbanner:not(:empty),
+main:has(.oc-studio) #heroSlot:not(:empty) {
+  flex: 0 0 auto;
+}
+
+main.oc-lock .content,
+main:has(.oc-studio) .content,
+#oc_mount {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+main.oc-lock .content,
+main:has(.oc-studio) .content {
+  padding: 0 10px 10px;
+  max-width: none;
+}
+
 .oc-studio {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 78px);
-  min-height: 580px;
+  flex: 1 1 0;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--frame);
   color: var(--frame-text);
   overflow: hidden;
   user-select: none;
-}
-
-main:has(.oc-studio) .content {
-  padding: 10px 14px 12px;
-  max-width: none;
 }
 
 /* ---- Top Header Bar */
@@ -166,8 +199,8 @@ main:has(.oc-studio) .content {
 .oc-work {
   display: grid;
   grid-template-columns: 330px minmax(260px, 1fr) 310px;
-  flex: 1;
-  min-height: 250px;
+  flex: 1 1 0;
+  min-height: 0;
   border-bottom: 1px solid var(--frame-line);
   overflow: hidden;
 }
@@ -374,31 +407,28 @@ main:has(.oc-studio) .content {
 }
 
 .oc-stage-wrap {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
-  display: grid;
-  place-items: center;
-  padding: 12px;
   position: relative;
   overflow: hidden;
 }
 
 .oc-canvas-box {
-  position: relative;
-  display: grid;
-  place-items: center;
-  max-width: 100%;
-  max-height: 100%;
-  border: 1px solid rgba(255,255,255,.14);
-  border-radius: 6px;
+  position: absolute;
+  inset: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
-  background: #000;
 }
 
 #oc_canvas {
   display: block;
   max-width: 100%;
   max-height: 100%;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 6px;
+  background: #000;
   cursor: grab;
 }
 
@@ -537,11 +567,12 @@ main:has(.oc-studio) .content {
 
 /* ---- Bottom Multi-Track Timeline */
 .oc-tl-panel {
-  height: 255px;
-  min-height: 215px;
+  flex: 0 0 clamp(185px, 33%, 250px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--frame);
+  overflow: hidden;
 }
 
 .oc-tl-bar {
