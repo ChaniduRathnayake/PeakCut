@@ -15,6 +15,17 @@ if not "%HERE:~95,1%"=="" (
     echo.
 )
 
+:: Link to GitHub repo for one-click Updates if unpacked from a Release ZIP and git is installed
+if not exist ".git" (
+    where git >nul 2>&1
+    if not errorlevel 1 (
+        echo Linking folder to ChaniduRathnayake/PeakCut for one-click updates...
+        git init -b main >nul 2>&1
+        git remote add origin https://github.com/ChaniduRathnayake/PeakCut.git >nul 2>&1
+        git fetch --depth=1 origin main >nul 2>&1 && git branch --set-upstream-to=origin/main main >nul 2>&1 && git reset --mixed origin/main >nul 2>&1
+    )
+)
+
 :: Check / install ffmpeg
 where ffmpeg >nul 2>&1
 if errorlevel 1 (

@@ -5,6 +5,17 @@ cd "$(dirname "$0")"
 
 echo "=== PeakCut macOS Setup ==="
 
+# Link to GitHub repo for one-click Updates if unpacked from a Release ZIP and git is installed
+if [ ! -d ".git" ] && command -v git >/dev/null 2>&1; then
+  echo "Linking folder to ChaniduRathnayake/PeakCut for one-click updates..."
+  git init -b main >/dev/null 2>&1 || true
+  git remote add origin https://github.com/ChaniduRathnayake/PeakCut.git >/dev/null 2>&1 || true
+  if git fetch --depth=1 origin main >/dev/null 2>&1; then
+    git reset --mixed origin/main >/dev/null 2>&1 || true
+    git branch --set-upstream-to=origin/main main >/dev/null 2>&1 || true
+  fi
+fi
+
 # Ensure Homebrew on Apple Silicon and Intel is on PATH
 for p in /opt/homebrew/bin /usr/local/bin; do
   if [ -d "$p" ] && [[ ":$PATH:" != *":$p:"* ]]; then

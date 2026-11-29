@@ -28,6 +28,7 @@ CLAUDE.local.md
 Thumbs.db
 .DS_Store
 PeakCut.app/Icon?
+Releases/
 
 # ---- Python
 __pycache__/
