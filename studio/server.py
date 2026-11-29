@@ -794,9 +794,14 @@ def _pexels_brief() -> dict:
 
 
 def _speech_brief() -> dict:
-    """Which spoken languages can be transcribed here: for the language choice when adding a video."""
-    from . import fetch_model
-    return {k: {"label": m[0], "size_mb": m[3], "state": fetch_model.status(k)} for k, m in fetch_model.MODELS.items()}
+    """Which spoken languages appear as main choices when adding a video or setting up a creator."""
+    from . import fetch_model, whisper_asr
+    en = fetch_model.MODELS["en"]
+    wst = whisper_asr.status()
+    return {
+        "en": {"label": en[0], "size_mb": en[3], "state": fetch_model.status("en")},
+        "si": {"label": "Sinhala", "size_mb": wst["size_mb"], "state": wst["state"]},
+    }
 
 
 def _whisper_brief() -> dict:
@@ -2551,17 +2556,25 @@ def _speech_lang(lang: str) -> str:
 def speech_list(request: Request):
     _admin(request)
     from . import fetch_model, whisper_asr
-    return {"models": [{"lang": k, "label": m[0], "size_mb": m[3], "credit": m[4], "state": fetch_model.status(k),
-                        "percent": fetch_model.state[k]["percent"], "error": fetch_model.state[k]["error"],
-                        "default": k == fetch_model.DEFAULT} for k, m in fetch_model.MODELS.items()],
-            "whisper": whisper_asr.status(),
+    en = fetch_model.MODELS["en"]
+    wst = whisper_asr.status()
+    dev = wst.get("device") or "auto"
+    return {"models": [
+                {"lang": "en", "label": en[0], "size_mb": en[3], "credit": en[4], "state": fetch_model.status("en"),
+                 "percent": fetch_model.state["en"]["percent"], "error": fetch_model.state["en"]["error"],
+                 "default": True},
+                {"lang": "si", "label": "Sinhala", "size_mb": wst["size_mb"],
+                 "credit": f"faster-whisper ({wst['model']}, {dev}) · Sinhala speech model",
+                 "state": wst["state"], "percent": wst["percent"], "error": wst["error"], "default": False},
+            ],
+            "whisper": wst,
             "hardware": {"video": render.encoder_status(), "speech": transcribe.device_status()}}
 
 
 @app.post("/api/speech/{lang}")
 def speech_download(request: Request, lang: str):
     _admin(request)
-    if lang == "whisper":
+    if lang in ("whisper", "si"):
         from . import whisper_asr
         if not whisper_asr.available():
             raise HTTPException(400, "faster-whisper is not installed.")
@@ -2577,10 +2590,10 @@ def speech_download(request: Request, lang: str):
 @app.delete("/api/speech/{lang}")
 def speech_remove(request: Request, lang: str):
     _admin(request)
-    if lang == "whisper":
+    if lang in ("whisper", "si"):
         from . import whisper_asr
         if not whisper_asr.remove():
-            raise HTTPException(409, "The multilingual Whisper model is transcribing a video right now.")
+            raise HTTPException(409, "The Sinhala / Whisper speech model is transcribing a video right now.")
         ctx.bump()
         return speech_list(request)
     from . import fetch_model

@@ -918,7 +918,7 @@ def render_one(job, clip, words):
         spoken = ((heard or {}).get("lang") or job.get("lang") or "").split("-")[0]
         # Hindi or Urdu speech already comes out in Roman letters (Hinglish): nothing to do for Hinglish, and the
         # words are written again in their own script for Urdu or Hindi
-        if tl and raw and not (tl == "rom" and spoken in ("hi", "ur")) and (spoken != tl or tl in ("hi", "ur")):
+        if tl and raw and not (tl == "rom" and spoken in ("hi", "ur")) and (spoken != tl or tl in ("hi", "ur", "si")):
             tkey = span + [tl]
             if clip.get("trans_for") == tkey and clip.get("trans_words"):
                 raw = clip["trans_words"]

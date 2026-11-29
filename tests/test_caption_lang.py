@@ -45,7 +45,11 @@ brain.translate_captions(said, "ur")
 check("Urdu is asked for in Urdu script", "Urdu script" in reply["prompt"])
 brain.translate_captions(said, "hi")
 check("Hindi is asked for in Devanagari", "Devanagari" in reply["prompt"])
-check("the list starts with Hinglish, then English, Urdu and Hindi", list(brain.CAP_LANGS)[:4] == ["rom", "en", "ur", "hi"])
+brain.translate_captions(said, "si")
+check("Sinhala is asked for in Sinhala script", "Sinhala script" in reply["prompt"])
+brain.translate_captions(said, "sin")
+check("Singlish is asked for in Roman Sinhala", "Singlish" in reply["prompt"])
+check("the list starts with English, Sinhala and Singlish", list(brain.CAP_LANGS)[:3] == ["en", "si", "sin"])
 from studio import render   # noqa: E402
 uw = [{"w": w, "s": i * 0.5, "e": i * 0.5 + 0.4} for i, w in enumerate("یار یہ کیا ہے".split())]
 ass = render.build_ass(uw, 0, 3, "", "bounce", [], 400, 1400, script="ur")

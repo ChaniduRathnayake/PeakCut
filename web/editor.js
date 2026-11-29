@@ -787,9 +787,20 @@
 
     if (t === "captions") {
       const capItem = (OC.proj.items || []).find(i => i.kind === "caption");
+      const curLang = OC.capLang || "en";
       box.innerHTML = `
         <h3><span>Auto Speech Captions</span></h3>
-        <p class="oc-drawer-sub">Transcribe your timeline's main video/audio locally using PeakCut's Parakeet / Whisper speech models.</p>
+        <p class="oc-drawer-sub">Transcribe your timeline's main video/audio locally using PeakCut's English or Sinhala / Whisper speech models.</p>
+        <div class="oc-field"><span>Language</span>
+          <select id="oc_cap_lang">
+            <option value="en"${curLang === "en" ? " selected" : ""}>English</option>
+            <option value="si"${curLang === "si" ? " selected" : ""}>Sinhala · සිංහල</option>
+            <option value="auto"${curLang === "auto" ? " selected" : ""}>Auto-detect (99+ languages)</option>
+            <option value="ta"${curLang === "ta" ? " selected" : ""}>Tamil · தமிழ்</option>
+            <option value="hi"${curLang === "hi" ? " selected" : ""}>Hindi · हिन्दी</option>
+            <option value="es"${curLang === "es" ? " selected" : ""}>Spanish · Español</option>
+          </select>
+        </div>
         <button type="button" class="oc-btn primary" data-oc="autocap">${iconSvg("bolt")}Generate Auto Captions</button>
         ${capItem && capItem.words?.length ? `
           <h3><span>Caption Words (${capItem.words.length})</span></h3>
@@ -1376,11 +1387,13 @@
       }
       if (act === "autocap") {
         if (!OC.proj) return;
+        const capLang = document.getElementById("oc_cap_lang")?.value || OC.capLang || "en";
+        OC.capLang = capLang;
         actEl.disabled = true;
         actEl.textContent = "Transcribing…";
         try {
           await ocSend(`/api/editor/projects/${encodeURIComponent(OC.proj.id)}`, OC.proj, "PUT");
-          OC.proj = await ocSend(`/api/editor/projects/${encodeURIComponent(OC.proj.id)}/captions`, { lang: "en" });
+          OC.proj = await ocSend(`/api/editor/projects/${encodeURIComponent(OC.proj.id)}/captions`, { lang: capLang });
           notify("Auto captions added to Track C1!", "ok");
           renderAll();
         } catch (err) {
@@ -1504,6 +1517,10 @@
       const t = e.target;
       if (t.id === "oc_proj_pick") {
         await loadProject(t.value);
+        return;
+      }
+      if (t.id === "oc_cap_lang") {
+        OC.capLang = t.value;
         return;
       }
       if (t.id === "oc_g_lut" && OC.proj) {

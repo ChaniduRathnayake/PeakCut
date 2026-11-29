@@ -3051,7 +3051,7 @@ const WN_ART = {
   styles: `<div class="wa-phones"><i class="wa-ph"><b class="wa-cap a">THIS IS</b></i><i class="wa-ph mid"><b class="wa-hook">BIG MOMENT</b><b class="wa-cap b">INSANE</b></i><i class="wa-ph"><b class="wa-cap c">no way</b></i></div>`,
   play: `<div class="wa-phones"><i class="wa-ph play"><span class="wa-tri"></span><b class="wa-cap a">WAIT</b><span class="wa-bar"><i></i></span></i></div>`,
   cam: `<div class="wa-game"><span class="wa-hud"></span><span class="wa-cam"><i></i></span></div>`,
-  lang: `<div class="wa-langs"><span>Hinglish</span><span>English</span><span dir="rtl">اردو</span><span>हिंदी</span><span>Español</span></div>`,
+  lang: `<div class="wa-langs"><span>English</span><span>සිංහල</span><span>Singlish</span><span>हिंदी</span><span>Español</span></div>`,
 };
 const updRows = () => wnList().map(x => x.art
   ? `<div class="wn-big"><div class="wn-art ${x.art}">${WN_ART[x.art] || ""}</div><div class="wn-big-t"><h3><span class="wn-ic">${ic(x.ic)}</span>${esc(x.t)}${x.tag ? `<em>${esc(x.tag)}</em>` : ""}</h3><p>${esc(x.d)}</p></div></div>`
@@ -3649,23 +3649,24 @@ function drawAdd(variant) {
 const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split", track:"Follow the speaker"};
 /* The language spoken in the video picks which speech model writes the transcript. Languages other than English
    need their model downloaded once (Settings → Speech models). */
-const LANG_NATIVE = {ar:"العربية"};
-const speechLangs = () => S.status.speech || {en:{label:"English", state:"ready", size_mb:0}};
+const LANG_NATIVE = {si:"සිංහල"};
+const speechLangs = () => S.status.speech || {en:{label:"English", state:"ready", size_mb:0}, si:{label:"Sinhala", state:"missing", size_mb:465}};
 const whisperLangs = () => S.status.whisper?.langs || {};
 const bgmItems = () => S.status.bgm_tracks || [];
-const langName = k => { const m = speechLangs()[k]; if (m) return m.label + (LANG_NATIVE[k] ? " · " + LANG_NATIVE[k] : ""); return whisperLangs()[k] || k; };
+const langName = k => { const m = speechLangs()[k]; if (m) return m.label.includes("·") ? m.label : m.label + (LANG_NATIVE[k] ? " · " + LANG_NATIVE[k] : ""); return whisperLangs()[k] || k; };
 function langSeg(val) {
   const L = speechLangs(), W = whisperLangs(), isW = !L[val] && !!W[val];
   if (!L[val] && !isW) val = "en";
-  const wOpts = `<option value=""${!isW ? " selected" : ""}>99+ languages (Whisper)…</option>` + Object.entries(W).map(([k, l]) => `<option value="${esc(k)}"${k === val ? " selected" : ""}>${esc(l)}</option>`).join("");
+  const otherW = Object.entries(W).filter(([k]) => !L[k]);
+  const wOpts = `<option value=""${!isW ? " selected" : ""}>99+ other languages (Whisper)…</option>` + otherW.map(([k, l]) => `<option value="${esc(k)}"${k === val ? " selected" : ""}>${esc(l)}</option>`).join("");
   return `<div class="ob wide"><div class="ot">Spoken language</div><input type="hidden" id="o_lang" value="${esc(val)}"><div class="row" style="gap:8px;flex-wrap:wrap"><div class="seg" role="group" aria-label="Spoken language">${Object.entries(L).map(([k, m]) =>
     `<button type="button" data-seg="o_lang" data-v="${esc(k)}" aria-pressed="${k === val}">${esc(langName(k))}<small>${k === "en" ? "Default" : m.state === "ready" ? "Ready" : m.state === "downloading" ? "Downloading" : `Adds ${esc(m.size_mb)} MB once`}</small></button>`).join("")}</div>
-    ${Object.keys(W).length ? `<label class="lang-sel" style="min-width:230px">${ic("chat")}<select id="o_wlang" aria-label="Other spoken language (Whisper)">${wOpts}</select>${ic("caret")}</label>` : ""}</div></div>`;
+    ${otherW.length ? `<label class="lang-sel" style="min-width:230px">${ic("chat")}<select id="o_wlang" aria-label="Other spoken language (Whisper)">${wOpts}</select>${ic("caret")}</label>` : ""}</div></div>`;
 }
 function setLang(v) {   // when the creator is changed in the add bar, their language comes with them
   const i = $("#o_lang"); if (!i || (!speechLangs()[v] && !whisperLangs()[v])) return;
   i.value = v; i.parentElement.querySelectorAll("[data-seg]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
-  const wl = $("#o_wlang"); if (wl) wl.value = whisperLangs()[v] ? v : "";
+  const wl = $("#o_wlang"); if (wl) wl.value = (!speechLangs()[v] && whisperLangs()[v]) ? v : "";
 }
 document.addEventListener("change", e => {
   if (e.target.id === "o_creator") setLang(S.creators.find(x => x.id === e.target.value)?.lang || "en");
@@ -3971,14 +3972,16 @@ function sendFile(f, who, opts = jobOptions()) {
   });
 }
 function langNote(A, lang) {
-  const sp = speechLangs()[lang], admin = S.status.user?.is_admin;
+  const sp = speechLangs()[lang] || (whisperLangs()[lang] ? {label: whisperLangs()[lang], size_mb: S.status.whisper?.size_mb || 465, dl: "whisper"} : {label: lang, size_mb: 465, dl: "whisper"});
+  const dlKey = speechLangs()[lang] ? lang : (sp.dl || "whisper");
+  const admin = S.status.user?.is_admin;
   const onlyYT = !A.files.length && A.links.length && A.links.every(l => /youtu\.?be/i.test(l.url));
   $("#langnote")?.remove();
   $("#addform .composer-bar").insertAdjacentHTML("afterend", `<div class="note" id="langnote" style="margin:12px 0 0">${ic("down")}<span>
     <b>${esc(sp.label)} needs its speech model first.</b> ${admin ? `It's about ${esc(sp.size_mb)} MB and is downloaded once. Your videos start as soon as it's here.` : `Ask your admin to add ${esc(sp.label)} in Settings → Speech models.`}
     ${onlyYT ? `<br><span class="sub">YouTube videos with their own ${esc(sp.label)} captions also work without it.</span>` : ""}
-    <span class="row" style="margin-top:10px">${admin ? `<button type="button" class="btn sm primary" data-act="langdl" data-v="${esc(lang)}">Download and make clips</button>` : ""}
-    ${onlyYT ? `<button type="button" class="btn sm" data-act="langgo" data-v="${esc(lang)}">Make clips with YouTube's captions</button>` : ""}
+    <span class="row" style="margin-top:10px">${admin ? `<button type="button" class="btn sm primary" data-act="langdl" data-v="${esc(dlKey)}" data-lang="${esc(lang)}">Download and make clips</button>` : ""}
+    ${onlyYT ? `<button type="button" class="btn sm" data-act="langgo" data-v="${esc(dlKey)}" data-lang="${esc(lang)}">Make clips with YouTube's captions</button>` : ""}
     <button type="button" class="btn sm ghost" data-act="langno">Cancel</button></span></span></div>`);
 }
 async function makeClips() {      // never leaves the button stuck: anything unexpected puts it back and says so
@@ -4006,7 +4009,8 @@ async function makeClipsRun() {
     return;
   }
   const lang = $("#o_lang")?.value || "en", sp = speechLangs()[lang];
-  if (sp && sp.state === "missing" && A.langOk !== lang) return langNote(A, lang);
+  const spState = sp ? sp.state : (whisperLangs()[lang] ? S.status.whisper?.state : "ready");
+  if (spState === "missing" && A.langOk !== lang) return langNote(A, lang);
   $("#langnote")?.remove();
   A.busy = true; drawAtt();
   let started = 0, failed = 0;
@@ -4349,7 +4353,7 @@ function drawCreatorForm() {
   box.innerHTML = `<div class="card"><h2>Their stream</h2>
       <div class="chans">${channelRows(c)}</div>
       <div class="fields" style="margin-top:14px"><label class="sw span"><input type="checkbox" data-k="auto_watch" ${c.auto_watch ? "checked" : ""}><span>Record automatically when they go live<small>Checks straight away, then every two minutes.</small></span></label>
-        <label class="f">Language they speak<select data-k="lang">${opts(Object.fromEntries(Object.keys(speechLangs()).map(k => [k, langName(k)])), c.lang || "en")}</select><small class="sub" style="font-weight:400">Used for live recordings and as the choice for their videos.${(c.lang && c.lang !== "en" && speechLangs()[c.lang]?.state !== "ready") ? " Its speech model isn't added yet: see Settings → Speech models." : ""}</small></label></div></div>
+        <label class="f">Language they speak<select data-k="lang">${opts({...Object.fromEntries(Object.keys(speechLangs()).map(k => [k, langName(k)])), ...Object.fromEntries(Object.entries(whisperLangs()).filter(([k]) => !speechLangs()[k]))}, c.lang || "en")}</select><small class="sub" style="font-weight:400">Used for live recordings and as the choice for their videos.${(c.lang && c.lang !== "en" && (speechLangs()[c.lang] ? speechLangs()[c.lang].state !== "ready" : S.status.whisper?.state !== "ready")) ? " Its speech model isn't added yet: see Settings → Speech models." : ""}</small></label></div></div>
     <div class="card"><h2>How the AI decides</h2><p class="help">Two separate AI checks. The words judge reads only what was said. The reaction judge sees only how loud the streamer got and how busy chat was, never the words.</p>
       <div class="fields">
         <label class="f">Check the live stream every<select data-k="ai_every_min">${opts({1:"1 minute", 2:"2 minutes", 3:"3 minutes", 5:"5 minutes", 10:"10 minutes"}, c.ai_every_min || 1)}</select><small class="sub" id="costhint" style="font-weight:400">${costHint(c.ai_every_min)}</small></label>
@@ -5979,12 +5983,12 @@ async function drawSettings() {
       const hwSec = hw.video || hw.speech ? `<section class="set-sec" style="margin-top:28px"><h2>Hardware acceleration</h2><p class="help">PeakCut uses your Mac or PC graphics chip automatically when available, and falls back to the processor if anything fails.</p>
         <dl class="kv">${hw.video ? `<div><dt>Video rendering</dt><dd>${esc(hw.video.label)}</dd></div>` : ""}${hw.speech ? `<div><dt>Speech to text</dt><dd>${esc(hw.speech.label)}</dd></div>` : ""}</dl>${gpuNote}</section>` : "";
       const w = r.whisper || {};
-      const wRow = w.model ? `<div class="speech-row"><div class="speech-info"><b>Multilingual Whisper · 99 languages</b><span class="sub">${esc(w.size_mb)} MB · faster-whisper (${esc(w.model)}, ${esc(w.device || "auto")}) — Sinhala, Tamil, Hindi, Spanish, French, Japanese &amp; 90+ more</span>
+      const wRow = w.model ? `<div class="speech-row"><div class="speech-info"><b>Multilingual Whisper · 99 languages</b><span class="sub">${esc(w.size_mb)} MB · faster-whisper (${esc(w.model)}, ${esc(w.device || "auto")}) — Tamil, Hindi, Spanish, French, Japanese &amp; 90+ more (shared with Sinhala)</span>
           ${w.state === "downloading" ? `<div class="bar"><i style="width:${w.percent || 25}%"></i></div>` : ""}${w.error && w.state === "missing" ? `<span class="sub" style="color:var(--bad)">${esc(w.error)}</span>` : ""}</div>
         <div class="row">${w.state === "ready" ? `<span class="pill ok">${ic("check")}Ready</span><button class="btn sm ghost" data-act="speechdel" data-v="whisper">${ic("trash")}Remove</button>`
           : w.state === "downloading" ? `<span class="pill">Downloading…</span>`
           : `<button class="btn sm" data-act="speechget" data-v="whisper">${ic("down")}Download</button>`}</div></div>` : "";
-      body.innerHTML = `<section class="set-sec"><h2>Speech models</h2><p class="help">PeakCut writes down what is said in a video with a speech model that runs on this computer, one per language. English is always here. Add Arabic or Multilingual Whisper (99 languages) to clip videos spoken in other languages.</p>
+      body.innerHTML = `<section class="set-sec"><h2>Speech models</h2><p class="help">PeakCut writes down what is said in a video with a speech model that runs on this computer. English is always here. Add Sinhala or Multilingual Whisper (99 languages) to clip videos spoken in other languages.</p>
         <div class="speech-list">${r.models.map(m => `<div class="speech-row"><div class="speech-info"><b>${esc(langName(m.lang))}</b><span class="sub">${esc(m.size_mb)} MB · ${esc(m.credit)}</span>
             ${m.state === "downloading" ? `<div class="bar"><i style="width:${m.percent}%"></i></div>` : ""}${m.error && m.state === "missing" ? `<span class="sub" style="color:var(--bad)">The last download failed. Check the internet connection and try again.</span>` : ""}</div>
           <div class="row">${m.state === "ready" ? `<span class="pill ok">${ic("check")}Ready</span>${m.default ? "" : `<button class="btn sm ghost" data-act="speechdel" data-v="${esc(m.lang)}">${ic("trash")}Remove</button>`}`
@@ -6474,7 +6478,7 @@ document.addEventListener("click", async e => {
     if (a === "langdl" || a === "langgo") {
       const A = att();
       if (a === "langdl") { b.disabled = true; await send("/api/speech/" + encodeURIComponent(d.v), {}); S.status = await api("/api/status"); }
-      A.langOk = d.v; $("#langnote")?.remove();
+      A.langOk = d.lang || d.v; $("#langnote")?.remove();
       try { await makeClips(); } finally { A.langOk = null; }
       return;
     }

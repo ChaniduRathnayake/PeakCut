@@ -99,10 +99,10 @@ except RuntimeError as e:
     said = str(e)
 check("...and so does loading the model for transcribing", ("Speech models" in said, downloads), (True, []))
 
-# ---- the routes: list, download, remove
+# ---- the routes: list, download, remove (English + Sinhala in main menus; Arabic removed from main menus)
 r = c.get("/api/speech").json()["models"]
-check("the page lists both languages with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
-      [("en", "missing", True), ("ar", "missing", True)])
+check("the page lists English and Sinhala (not Arabic) with their size", [(m["lang"], m["state"], m["size_mb"] > 0) for m in r],
+      [("en", "missing", True), ("si", "missing", True)])
 check("an unknown language is refused", c.post("/api/speech/xx", headers=ORIGIN).status_code, 400)
 check("another website cannot start a download", c.post("/api/speech/ar", headers={"Origin": "https://evil.example"}).status_code, 403)
 check("...and nothing was downloaded", downloads, [])
@@ -128,7 +128,7 @@ check("Arabic arrives whole, in its own folder", (fetch_model.ready("ar"), sorte
       (True, ["decoder.int8.onnx", "encoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"]))
 check("English was not touched", fetch_model.ready("en"), False)
 check("nothing is left over from the download", sorted(p.name for p in config.MODELS_DIR.iterdir()), [fetch_model.MODELS["ar"][1]])
-check("the status tells every page Arabic is ready", c.get("/api/status").json()["speech"]["ar"]["state"], "ready")
+check("the status lists English and Sinhala (not Arabic) for main menus", sorted(c.get("/api/status").json()["speech"]), ["en", "si"])
 check("asking again downloads nothing more", (c.post("/api/speech/ar", headers=ORIGIN).status_code, len(downloads)), (200, 1))
 check("English can't be removed", c.delete("/api/speech/en", headers=ORIGIN).status_code, 400)
 

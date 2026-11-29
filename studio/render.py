@@ -326,7 +326,21 @@ def _round_box(x0, y0, x1, y1, r):
             f"l {n(x0)} {n(y0 + r)} b {n(x0)} {n(y0)} {n(x0)} {n(y0)} {n(x0 + r)} {n(y0)}")
 
 
-_SCRIPT_RANGES = {"ur": re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]"), "hi": re.compile(r"[\u0900-\u097F]")}
+_SCRIPT_RANGES = {"ur": re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]"),
+                  "hi": re.compile(r"[\u0900-\u097F]"),
+                  "si": re.compile(r"[\u0D80-\u0DFF]")}
+
+
+def _sinhala_font() -> str:
+    """System font name for Sinhala script when rendering ASS captions."""
+    if sys.platform == "win32":
+        if Path(r"C:\Windows\Fonts\Nirmala.ttc").is_file() or Path(r"C:\Windows\Fonts\NirmalaB.ttf").is_file():
+            return "Nirmala UI"
+        if Path(r"C:\Windows\Fonts\iskpota.ttf").is_file():
+            return "Iskoola Pota"
+    elif sys.platform == "darwin":
+        return "Sinhala Sangam MN"
+    return "Noto Sans Sinhala"
 
 
 def _in_script(text, script) -> bool:
@@ -465,11 +479,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             t = re.sub(r"[.,;:]+$", "", x["w"])
             texts.append(t.upper() if st["upper"] else t)
         if not all(roman.drawable(t) for t in texts):
-            # A script the caption font cannot draw (Japanese, Thai, Chinese...): its words cannot be measured, so
+            # A script the caption font cannot draw (Sinhala, Japanese, Thai, Chinese...): its words cannot be measured, so
             # they are not placed one by one. The line is drawn whole and centred, in a font the system has for it.
             line = " ".join(texts)
             fs = max(44, min(int(st["size"] * 0.7), int(1500 / max(1, len(line)) * 1.6)))
-            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({fw // 2},{cap_y:.0f})\\q0\\fs{fs}}}{line}")
+            fn_tag = f"\\fn{_sinhala_font()}\\b1" if _SCRIPT_RANGES["si"].search(line) else ""
+            ev.append(f"Dialogue: 1,{_ts(g_start)},{_ts(g_end)},Cap,,60,60,0,,{{\\an5\\pos({fw // 2},{cap_y:.0f})\\q0\\fs{fs}{fn_tag}}}{line}")
             continue
         size = st["size"]
         gap = f.width("n n", size) - 2 * f.width("n", size) + (2 * st["outline"] + 6) * size / st["size"] + (size * 0.2 if st["anim"] == "box" else 0)   # a space, plus room for both outlines

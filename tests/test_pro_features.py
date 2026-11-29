@@ -49,8 +49,12 @@ conv = whisper_asr.words_from_segments(fake_segs)
 check("Whisper word timestamps convert cleanly to PeakCut [{'w','s','e'}] format",
       [(w["w"], w["s"]) for w in conv], [("ආයුබෝවන්", 0.2), ("world", 0.85)])
 sp_api = cl.get("/api/speech").json()
-check("/api/speech exposes Whisper multilingual model status alongside sherpa models",
-      ("whisper" in sp_api and "si" in sp_api["whisper"]["langs"] and len(sp_api["models"]) == 2), True)
+check("/api/speech exposes English and Sinhala main models (no Arabic) plus Whisper status",
+      ("whisper" in sp_api and "si" in sp_api["whisper"]["langs"]
+       and [m["lang"] for m in sp_api["models"]] == ["en", "si"]), True)
+from studio import discover  # noqa: E402
+check("Discover Live Streamers lists Sinhala and omits Arabic",
+      ("si" in discover.LANGS and "ar" not in discover.LANGS), True)
 
 # ================================================================ 2. Make a real test video for Vision, Jump-Cuts, B-Roll & BGM
 work = Path(tempfile.mkdtemp(prefix="pc-provid-"))
