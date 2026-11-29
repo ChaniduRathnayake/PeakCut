@@ -23,6 +23,8 @@ u, _ = auth._create("tpl@example.com", "T", password_hash="x")
 with ctx.as_user(u.id):
     a = templates.all_templates()
     check("there are ready-made templates", len(a["builtin"]) >= 6 and not a["own"])
+    check("Top + bottom video (b-dual) built-in template is ready",
+          any(t["id"] == "b-dual" and t["look"]["layout"] == "bgsplit" for t in a["builtin"]))
     check("Bounce is the default to start with", a["default"] == "b-bounce")
     try:
         templates.edit("b-bounce", {"name": "x"})

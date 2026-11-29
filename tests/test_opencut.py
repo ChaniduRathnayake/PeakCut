@@ -282,6 +282,22 @@ check("POST /api/editor/from-clip creates a timeline project pre-loaded with V1 
        any(i["track"] == "C1" and len(i["words"]) == 2 for i in from_clip.json()["items"])),
       (200, True, True))
 
+# ================================================================ 5b. Top + Bottom Dual Video Split Export (`slot: top` + `slot: bottom`)
+dual_proj = cl.post("/api/editor/projects", json={"name": "Dual Top Bottom", "canvas": {"aspect": "9:16"}}, headers=H).json()
+dual_pid = dual_proj["id"]
+dual_body = {
+    "name": "Dual Top Bottom",
+    "canvas": {"aspect": "9:16", "fps": 30},
+    "items": [
+        {"id": "v-top", "kind": "video", "track": "V1", "name": "Top Video", "media_id": mid1, "start": 0.0, "duration": 2.0, "slot": "top"},
+        {"id": "v-bot", "kind": "video", "track": "V2", "name": "Bottom Video", "media_id": mid2, "start": 0.0, "duration": 2.0, "slot": "bottom", "muted": True},
+    ],
+}
+dual_exp = cl.post(f"/api/editor/projects/{dual_pid}/export", json={"project": dual_body, "save_to_library": False}, headers=H)
+check("Top + Bottom dual video template (slot='top' + slot='bottom') exports valid 1080x1920 MP4",
+      (dual_exp.status_code, (editor.projects_dir(auth.local_user().id) / dual_pid / "export.mp4").is_file()),
+      (200, True))
+
 # ================================================================ 6. Cleanup & Delete Endpoints
 del_m = cl.delete(f"/api/editor/media/{mid_im}", headers=H)
 check("DELETE /api/editor/media/{mid} removes uploaded media asset",

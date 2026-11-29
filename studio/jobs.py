@@ -448,11 +448,13 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
     opts = {**base, **picked}
     # the look of its clips: the template picked for this video, else the streamer's, else the account's default
     opts["template"], opts["look"] = templates.pick(opts.get("template"), c)
-    if opts.get("bg") and not picked.get("layout"):
+    if opts.get("bg") and not picked.get("layout") and not picked.get("template"):
         opts["look"] = {**opts["look"], "layout": "bgsplit"}
     elif picked.get("layout") and not picked.get("template"):    # a layout chosen for this video (e.g. gameplay) wins
         opts["look"] = {**opts["look"], "layout": picked["layout"]}
     opts["layout"] = opts["look"]["layout"]
+    if opts["layout"] == "bgsplit" and "bg_ratio" not in picked:
+        opts["bg_ratio"] = 50
     if "quality" not in picked:                     # worked out from the style: as sharp as what it shows needs
         opts["quality"] = render.needed_height(opts["look"], (c or {}).get("cam"))
     if opts["min_len"] >= opts["max_len"]:

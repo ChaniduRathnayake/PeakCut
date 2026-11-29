@@ -170,7 +170,8 @@ LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fil
            "fit": "Full frame on black", "split": "Split screen: left half on top, right half below (two people)",
            "gameplay": "Gameplay fills the screen, facecam in the corner",
            "podcast": "Podcast split screen: two people one above the other, one full screen, switching with the camera",
-           "track": "Fill the screen, follow the speaker (the picture moves with their face)"}
+           "track": "Fill the screen, follow the speaker (the picture moves with their face)",
+           "bgsplit": "Top + bottom video: main video above, second video below"}
 _FILLS = ("crop", "left", "right", "gameplay", "track")      # layouts where the picture covers the whole frame
 
 

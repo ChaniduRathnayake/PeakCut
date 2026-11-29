@@ -426,22 +426,35 @@
         const sw = it.kind === "video" ? (srcEl?.videoWidth || 0) : (srcEl?.naturalWidth || 0);
         const sh = it.kind === "video" ? (srcEl?.videoHeight || 0) : (srcEl?.naturalHeight || 0);
         if (srcEl && sw > 0 && sh > 0) {
-          const fit = Math.min(pw / sw, ph / sh);
-          const dw = sw * fit, dh = sh * fit;
-          if (it.mask && it.mask.shape && it.mask.shape !== "none") {
-            const mx = -dw / 2 + (dw * (it.mask.x || 0)) / 100;
-            const my = -dh / 2 + (dh * (it.mask.y || 0)) / 100;
-            const mw = (dw * (it.mask.w || 100)) / 100;
-            const mh = (dh * (it.mask.h || 100)) / 100;
+          if (it.slot === "top" || it.slot === "bottom") {
+            ctx2d.setTransform(1, 0, 0, 1, 0, 0);
+            const halfH = Math.floor(ph / 2);
+            const boxY = it.slot === "top" ? 0 : halfH;
+            const boxH = it.slot === "top" ? halfH : (ph - halfH);
             ctx2d.beginPath();
-            if (it.mask.shape === "circle") {
-              ctx2d.ellipse(mx + mw / 2, my + mh / 2, mw / 2, mh / 2, 0, 0, Math.PI * 2);
-            } else {
-              ctx2d.rect(mx, my, mw, mh);
-            }
+            ctx2d.rect(0, boxY, pw, boxH);
             ctx2d.clip();
+            const cov = Math.max(pw / sw, boxH / sh) * Math.max(0.2, sc);
+            const dw = sw * cov, dh = sh * cov;
+            ctx2d.drawImage(srcEl, (pw - dw) / 2 + slideX, boxY + (boxH - dh) / 2 + slideY, dw, dh);
+          } else {
+            const fit = Math.min(pw / sw, ph / sh);
+            const dw = sw * fit, dh = sh * fit;
+            if (it.mask && it.mask.shape && it.mask.shape !== "none") {
+              const mx = -dw / 2 + (dw * (it.mask.x || 0)) / 100;
+              const my = -dh / 2 + (dh * (it.mask.y || 0)) / 100;
+              const mw = (dw * (it.mask.w || 100)) / 100;
+              const mh = (dh * (it.mask.h || 100)) / 100;
+              ctx2d.beginPath();
+              if (it.mask.shape === "circle") {
+                ctx2d.ellipse(mx + mw / 2, my + mh / 2, mw / 2, mh / 2, 0, 0, Math.PI * 2);
+              } else {
+                ctx2d.rect(mx, my, mw, mh);
+              }
+              ctx2d.clip();
+            }
+            ctx2d.drawImage(srcEl, -dw / 2, -dh / 2, dw, dh);
           }
-          ctx2d.drawImage(srcEl, -dw / 2, -dh / 2, dw, dh);
         }
       } else if (it.kind === "text" || it.kind === "sticker") {
         const stObj = it.kind === "sticker" ? (OC.media.stickers || []).find(s => s.id === it.sticker_id) : null;
@@ -533,6 +546,7 @@
       x: spec.x ?? 50,
       y: spec.y ?? 50,
       scale: spec.scale ?? 1,
+      slot: spec.slot || "full",
       rotation: 0,
       opacity: 1,
       flip_h: false,
@@ -692,6 +706,15 @@
       const clips = OC.media.clips || [];
       const bgs = OC.media.backgrounds || [];
       box.innerHTML = `
+        <div class="oc-insp-sec" style="background:var(--frame);padding:10px;border:1px solid var(--brand);border-radius:9px">
+          <h4 style="margin:0;color:var(--brand)"><span>⬒ Top + Bottom Video Template</span></h4>
+          <p class="oc-drawer-sub" style="margin:2px 0 6px">Place one video on the top half (Track V1) and a second video on the bottom half (Track V2).</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+            <button type="button" class="oc-btn primary" data-oc="uploadslot" data-slot="top" title="Upload & place video on top half">⬆ Top Video</button>
+            <button type="button" class="oc-btn primary" data-oc="uploadslot" data-slot="bottom" title="Upload & place 2nd video on bottom half">⬇ Bottom Video</button>
+          </div>
+          <button type="button" class="oc-btn" style="width:100%;margin-top:6px" data-oc="applysplit">⇄ Stack Existing V1 + V2 Clips (Top / Bottom)</button>
+        </div>
         <h3><span>Project Media</span><button type="button" class="oc-btn primary" data-oc="upload">${iconSvg("up")}Upload</button></h3>
         <p class="oc-drawer-sub">Upload video, audio, or images, or drop any finished PeakCut clip onto the timeline.</p>
         ${ups.length ? `<div class="oc-asset-grid">${ups.map(m => `
@@ -914,6 +937,14 @@
         <div class="oc-insp-sec">
           <h4><span>Transform &amp; Keyframes</span>
             <button type="button" class="oc-btn" style="height:23px;padding:0 7px;font-size:11px" data-oc="addkf">◆ +Keyframe</button></h4>
+          ${["video", "image"].includes(sel.kind) ? `
+            <div class="oc-field"><span>Split Slot</span>
+              <select data-iprop="slot">
+                <option value="full"${(sel.slot || "full") === "full" ? " selected" : ""}>Full Canvas (Free)</option>
+                <option value="top"${sel.slot === "top" ? " selected" : ""}>⬆ Top Half (Above)</option>
+                <option value="bottom"${sel.slot === "bottom" ? " selected" : ""}>⬇ Bottom Half (Below)</option>
+              </select>
+            </div>` : ""}
           <div class="oc-field"><span>Pos X %</span><input type="range" min="-20" max="120" step="0.5" value="${sel.x ?? 50}" data-iprop="x"><b>${Math.round(sel.x ?? 50)}%</b></div>
           <div class="oc-field"><span>Pos Y %</span><input type="range" min="-20" max="120" step="0.5" value="${sel.y ?? 50}" data-iprop="y"><b>${Math.round(sel.y ?? 50)}%</b></div>
           <div class="oc-field"><span>Scale</span><input type="range" min="0.1" max="3.0" step="0.02" value="${sel.scale ?? 1}" data-iprop="scale"><b>${Math.round((sel.scale ?? 1) * 100)}%</b></div>
@@ -1300,10 +1331,11 @@
         await initOrLoadLatest();
         return;
       }
-      if (act === "upload") {
+      if (act === "upload" || act === "uploadslot") {
+        const slot = act === "uploadslot" ? (actEl.dataset.slot || "top") : "full";
         const inp = document.createElement("input");
         inp.type = "file";
-        inp.accept = "video/*,audio/*,image/*";
+        inp.accept = act === "uploadslot" ? "video/*,image/*" : "video/*,audio/*,image/*";
         inp.onchange = async () => {
           const f = inp.files?.[0];
           if (!f) return;
@@ -1314,20 +1346,77 @@
             const res = await ocApi("/api/editor/media/upload", { method: "POST", body: fd });
             OC.media = res.media;
             const m = res.item;
-            addItemToTrack({
-              kind: m.kind,
-              track: m.kind === "audio" ? "A2" : "V1",
-              name: m.name,
-              media_id: m.id,
-              src_url: m.url,
-              duration: m.duration,
-            });
-            notify(`Added "${m.name}" to timeline`, "ok");
+            if (slot === "top" || slot === "bottom") {
+              if (OC.proj?.canvas?.aspect !== "9:16") {
+                OC.proj.canvas = { ...OC.proj.canvas, aspect: "9:16", width: 1080, height: 1920 };
+              }
+              const targetTrack = slot === "top" ? "V1" : "V2";
+              // Replace or place at 0.0s on V1 (top) or V2 (bottom)
+              pushUndo();
+              OC.proj.items = (OC.proj.items || []).filter(i => !(i.track === targetTrack && i.slot === slot));
+              OC.proj.items.push({
+                id: uid("it"),
+                kind: m.kind,
+                track: targetTrack,
+                name: (slot === "top" ? "⬆ " : "⬇ ") + m.name,
+                media_id: m.id,
+                src_url: m.url,
+                start: 0,
+                duration: m.duration || 10,
+                in_point: 0,
+                speed: 1,
+                volume: slot === "bottom" ? 0 : 1,
+                muted: slot === "bottom",
+                x: 50,
+                y: slot === "top" ? 25 : 75,
+                scale: 1,
+                slot,
+                opacity: 1,
+                rotation: 0,
+                mask: { shape: "none", x: 0, y: 0, w: 100, h: 100, radius: 0, feather: 0, invert: false },
+                keyframes: [],
+              });
+              scheduleSave();
+              renderAll();
+              syncMediaToTime(true);
+              notify(`Placed "${m.name}" in ${slot === "top" ? "Top Half (V1)" : "Bottom Half (V2, muted — unmute in Inspector anytime)"}!`, "ok");
+            } else {
+              addItemToTrack({
+                kind: m.kind,
+                track: m.kind === "audio" ? "A2" : "V1",
+                name: m.name,
+                media_id: m.id,
+                src_url: m.url,
+                duration: m.duration,
+              });
+              notify(`Added "${m.name}" to timeline`, "ok");
+            }
           } catch (err) {
             notify(err.message, "bad");
           }
         };
         inp.click();
+        return;
+      }
+      if (act === "applysplit") {
+        if (!OC.proj) return;
+        const vids = (OC.proj.items || []).filter(i => i.kind === "video" || i.kind === "image");
+        if (!vids.length) return notify("Upload or add two videos first (or click ⬆ Top Video & ⬇ Bottom Video).");
+        pushUndo();
+        if (OC.proj.canvas?.aspect !== "9:16") {
+          OC.proj.canvas = { ...OC.proj.canvas, aspect: "9:16", width: 1080, height: 1920 };
+        }
+        vids[0].track = "V1";
+        vids[0].slot = "top";
+        vids[0].start = 0;
+        if (vids[1]) {
+          vids[1].track = "V2";
+          vids[1].slot = "bottom";
+          vids[1].start = 0;
+        }
+        scheduleSave();
+        renderAll();
+        notify(vids[1] ? "Stacked Video 1 on Top (V1) and Video 2 on Bottom (V2)!" : "Placed Video 1 on Top Half — now add or upload a 2nd video for Bottom Half!", "ok");
         return;
       }
       if (act === "addmedia") {

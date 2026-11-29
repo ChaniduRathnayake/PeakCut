@@ -222,6 +222,7 @@ def _clean_item(raw: dict, idx: int = 0) -> dict | None:
         "x": round(_num(raw.get("x"), -100.0, 200.0, 50.0), 2),
         "y": round(_num(raw.get("y"), -100.0, 200.0, 50.0), 2),
         "scale": round(_num(raw.get("scale"), 0.05, 5.0, 1.0), 3),
+        "slot": raw.get("slot") if raw.get("slot") in ("full", "top", "bottom") else "full",
         "rotation": round(_num(raw.get("rotation"), -360.0, 360.0, 0.0), 1),
         "opacity": round(_num(raw.get("opacity"), 0.0, 1.0, 1.0), 3),
         "flip_h": bool(raw.get("flip_h", False)),
@@ -1142,7 +1143,7 @@ def export_project(pid: str, save_to_library: bool = False) -> dict:
                     inputs += ["-loop", "1", "-t", f"{dur:.2f}", "-i", str(mpath)]
                     v_chain = [f"[{in_idx}:v]fps={fps},format=rgba"]
                 else:
-                    inputs += ["-ss", f"{in_pt:.2f}", "-t", f"{src_span:.2f}", "-i", str(mpath)]
+                    inputs += ["-accurate_seek", "-ss", f"{in_pt:.3f}", "-t", f"{src_span:.3f}", "-i", str(mpath)]
                     pts_mult = 1.0 / speed
                     v_chain = [f"[{in_idx}:v]setpts={pts_mult:.4f}*(PTS-STARTPTS),fps={fps},format=rgba"]
 
@@ -1156,13 +1157,17 @@ def export_project(pid: str, save_to_library: bool = False) -> dict:
                         if pinfo.get("has_audio", True):
                             audio_branches.append((in_idx, it, st, dur, speed, False))
 
-                # Scale item to target scale relative to canvas
+                # Scale item to target scale relative to canvas (or cover-crop into Top / Bottom half slot)
+                slot = it.get("slot", "full")
                 base_scale = max(0.05, min(4.0, float(it.get("scale", 1.0))))
-                tw = max(16, (int(round(cw * base_scale)) // 2) * 2)
-                th = max(16, (int(round(ch * base_scale)) // 2) * 2)
-                if canvas.get("bg_mode") == "blur" and it.get("track") == "V1" and abs(base_scale - 1.0) < 0.05:
-                    v_chain.append(f"scale={tw}:{th}:force_original_aspect_ratio=decrease")
+                if slot in ("top", "bottom"):
+                    half_h = (ch // 4) * 2
+                    slot_h = half_h if slot == "top" else ((ch - half_h) // 2) * 2
+                    tw, th = cw, max(16, slot_h)
+                    v_chain.append(f"scale={tw}:{th}:force_original_aspect_ratio=increase,crop={tw}:{th}")
                 else:
+                    tw = max(16, (int(round(cw * base_scale)) // 2) * 2)
+                    th = max(16, (int(round(ch * base_scale)) // 2) * 2)
                     v_chain.append(f"scale={tw}:{th}:force_original_aspect_ratio=decrease")
 
                 if it.get("flip_h"):
@@ -1228,10 +1233,16 @@ def export_project(pid: str, save_to_library: bool = False) -> dict:
                 lbl = f"vi{idx}"
                 fc.append(",".join(v_chain) + f"[{lbl}]")
 
-            # Position expression (supports keyframes + slide transitions)
+            # Position expression (supports Top/Bottom split slots, keyframes, and slide transitions)
             kfs = it.get("keyframes") or []
-            x_expr = f"({cw}*{keyframe_expr(kfs, 'x', float(it.get('x', 50.0)), st, 0.01)}-w/2)"
-            y_expr = f"({ch}*{keyframe_expr(kfs, 'y', float(it.get('y', 50.0)), st, 0.01)}-h/2)"
+            slot = it.get("slot", "full")
+            if kind in ("video", "image") and slot == "top":
+                x_expr, y_expr = "0", "0"
+            elif kind in ("video", "image") and slot == "bottom":
+                x_expr, y_expr = "0", str((ch // 4) * 2)
+            else:
+                x_expr = f"({cw}*{keyframe_expr(kfs, 'x', float(it.get('x', 50.0)), st, 0.01)}-w/2)"
+                y_expr = f"({ch}*{keyframe_expr(kfs, 'y', float(it.get('y', 50.0)), st, 0.01)}-h/2)"
             tr_in = it.get("transition_in", "none")
             tr_d = min(dur * 0.45, max(0.1, float(it.get("transition_dur", 0.35))))
             if tr_in == "wipeleft":

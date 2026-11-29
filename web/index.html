@@ -2286,7 +2286,7 @@ textarea.cpg-in{height:auto;padding:8px 12px;resize:vertical}.cpg-in:focus{borde
 <div class="pop menu" id="acctpop" role="menu" hidden></div>
 
 <script src="/assets/gradient-ascii.js"></script>
-<script src="/assets/editor.js?v=20261129d"></script>
+<script src="/assets/editor.js?v=20261129e"></script>
 <script src="/assets/movies.js?v=20261129d"></script>
 <script>
 /* ============================================================ helpers */
@@ -3621,6 +3621,14 @@ function drawAdd(variant) {
       <button class="btn primary" id="goBtn">${ic("scissors")}Make clips</button>
     </div>
     <p class="hq-note" id="hqnote" hidden>${ic("bolt")}This style zooms in, so its clips are fetched in high quality. They take a little longer.</p>
+    ${c ? "" : `<div class="note" id="dualbar" hidden style="margin:10px 0 0;align-items:center;flex-wrap:wrap;gap:8px">
+      ${ic("film")}<b style="white-space:nowrap">Bottom video:</b>
+      <select id="o_bg" aria-label="Second video below" style="flex:1;min-width:190px;height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--line-2);background:#fff;font-weight:600">
+        ${bgItems().map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}
+      </select>
+      <button type="button" class="btn sm" data-act="upbg">+ Upload 2nd video</button>
+      <label style="font-size:12.5px;display:inline-flex;align-items:center;gap:5px">Top % <input type="number" id="o_bgratio" min="45" max="75" value="50" style="width:54px;height:32px;padding:0 6px;border-radius:7px;border:1px solid var(--line-2);background:#fff;text-align:center;font-weight:600"></label>
+    </div>`}
     ${c ? "" : `<div class="composer-opts" inert><div class="og">
       ${langSeg(c?.lang || "en")}
       <div class="ob wide"><div class="ot">Clips</div><div class="nsteps">
@@ -3653,13 +3661,14 @@ function drawAdd(variant) {
     </div></div>`}</form>`;
   drawAtt(); hqNote();
 }
-const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split", track:"Follow the speaker"};
+const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", left:"Keep left", right:"Keep right", fit:"Black bars", split:"Split screen", gameplay:"Gameplay + facecam", podcast:"Podcast split", track:"Follow the speaker", bgsplit:"Top + bottom video"};
 /* The language spoken in the video picks which speech model writes the transcript. Languages other than English
    need their model downloaded once (Settings → Speech models). */
 const LANG_NATIVE = {si:"සිංහල"};
 const speechLangs = () => S.status.speech || {en:{label:"English", state:"ready", size_mb:0}, si:{label:"Sinhala", state:"missing", size_mb:465}};
 const whisperLangs = () => S.status.whisper?.langs || {};
 const bgmItems = () => S.status.bgm_tracks || [];
+const bgItems = () => S.status.backgrounds || [{id:"neon", name:"Neon Horizon Loop"}, {id:"grid", name:"Cyber Pulse Loop"}];
 const langName = k => { const m = speechLangs()[k]; if (m) return m.label.includes("·") ? m.label : m.label + (LANG_NATIVE[k] ? " · " + LANG_NATIVE[k] : ""); return whisperLangs()[k] || k; };
 function langSeg(val) {
   const L = speechLangs(), W = whisperLangs(), isW = !L[val] && !!W[val];
@@ -3749,9 +3758,10 @@ function slide(el, open) {
 }
 // the add box says so when the style in use zooms in (its clips are fetched sharper, and take a little longer)
 function hqNote() {
-  const n = $("#hqnote"), c = creator(); if (!n) return;
+  const n = $("#hqnote"), db = $("#dualbar"), c = creator();
   const t = tplOf($("#o_tpl")?.value || (c && tplOf(c.template) ? c.template : S.tpl.default));
-  n.hidden = !t?.hq;
+  if (n) n.hidden = !t?.hq;
+  if (db) db.hidden = t?.look?.layout !== "bgsplit";
 }
 const langItems = () => [{v: "", label: "Auto (as spoken)", icon: "chat"}, ...Object.entries(S.status.cap_langs || {}).map(([k, l]) => ({v: k, label: l, icon: "chat"}))];
 function jobOptions() {
@@ -3770,6 +3780,11 @@ function jobOptions() {
   if ($("#o_broll")?.checked) o.broll = true;
   if ($("#o_sfx")?.checked) o.sfx = true;
   if ($("#o_bgm")?.value) { o.bgm = $("#o_bgm").value; o.bgm_vol = n("#o_bgmvol") ?? 16; }
+  const pickedTpl = tplOf($("#o_tpl")?.value);
+  if (pickedTpl?.look?.layout === "bgsplit" && $("#o_bg")?.value) {
+    o.bg = $("#o_bg").value;
+    o.bg_ratio = n("#o_bgratio") ?? 50;
+  }
   if (n("#o_from") !== null) o.range_start = n("#o_from") * 60;
   if (n("#o_to") !== null) o.range_end = n("#o_to") * 60;
   return o;
@@ -4459,6 +4474,7 @@ function campGeo(layout) {
   if (layout === "zoom") return {top: 460, h: 1000, hook: 270, cap: 1640};
   if (layout === "crop" || layout === "track") return {top: 0, h: 1920, hook: 300, cap: 1380};
   if (layout === "podcast") return {top: 0, h: 1920, hook: 200, cap: 960};   // two speakers: captions on the line between
+  if (layout === "bgsplit") return {top: 0, h: 960, hook: 210, cap: 960};    // top video + bottom video: captions on the seam
   return {top: 656, h: 608, hook: 466, cap: 1444};
 }
 function campPreview(c, e) {
@@ -5413,7 +5429,9 @@ function tplPrev(look, o = {}) {
   const fill = `<div class="tp9-fill" style="background-image:url('${tplSrc("blur.jpg")}')"></div>`;
   const vb = o.edit ? ' data-pick="video" data-name="Video"' : "";
   const half = at => `<div class="tp9-half ${at}"${vb}>${mov}</div>`;
+  const dualLow = `<div class="tp9-half low" style="background:linear-gradient(155deg,#241812 10%,#FF8B33 88%,#00C2FF);display:grid;place-items:center;border-top:2px solid rgba(255,255,255,.35)"><b style="color:#fff;font-size:${tplPx(48)};text-shadow:0 2px 6px rgba(0,0,0,.6)">${o.mini ? "" : "2nd Video"}</b></div>`;
   const band = look.layout === "podcast" ? half("up") + half("low")
+    : look.layout === "bgsplit" ? half("up") + dualLow
     : g.stack ? `<div class="tp9-band" style="top:${pct(g.top)};height:${pct(g.h)}"${vb}>${mov}</div>`
     : look.layout === "crop" || look.layout === "track" ? `<div class="tp9-band full"${vb}>${mov}</div>` : `${fill}<div class="tp9-band" style="top:${pct(g.top)};height:${pct(g.h)}"${vb}>${mov}</div>`;
   // the cam box: the real cam from the preview video (where it was drawn, else where it was found), else a placeholder;
@@ -6504,6 +6522,27 @@ document.addEventListener("click", async e => {
     }
     if (a === "tab") return setTab(d.t);
     if (a === "pickfile") return $("#file").click();
+    if (a === "upbg") {
+      const inp = document.createElement("input");
+      inp.type = "file"; inp.accept = ".mp4,.mov,.webm,.mkv,video/*";
+      inp.onchange = async () => {
+        const f = inp.files?.[0]; if (!f) return;
+        b.disabled = true; const was = b.textContent; b.textContent = "Uploading…";
+        try {
+          const fd = new FormData(); fd.append("file", f);
+          const res = await api("/api/backgrounds/upload", {method: "POST", body: fd});
+          S.status.backgrounds = res.backgrounds;
+          const selBg = $("#o_bg");
+          if (selBg) {
+            selBg.innerHTML = bgItems().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
+            selBg.value = res.id;
+          }
+          toast(`Added "${res.name}" as your bottom video!`, "ok");
+        } catch (e2) { toast(e2.message, "bad"); }
+        finally { b.disabled = false; b.textContent = was; }
+      };
+      return inp.click();
+    }
     if (a === "regetfile") {            // the file of a video YouTube would not hand over: into the box on Home
 
       if (S.view !== "overview") go("overview");
