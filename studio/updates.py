@@ -28,12 +28,32 @@ import httpx
 
 from . import config
 
-REPO = (config.env("PEAKCUT_UPDATE_REPO") or "ChaniduRathnayake/PeakCut").strip().strip("/")
+DEFAULT_REPO = "ChaniduRathnayake/PeakCut"
+
+
+def _detect_git_repo() -> str:
+    """Read `owner/repo` from `.git/config` remote `origin` when pointing at GitHub, else fall back to DEFAULT_REPO."""
+    cfg = config.ROOT / ".git" / "config"
+    try:
+        if (config.ROOT / ".git").is_file():
+            gitdir = (config.ROOT / (config.ROOT / ".git").read_text(encoding="utf-8").split(":", 1)[1].strip()).resolve()
+            cfg = gitdir / "config"
+        if cfg.is_file():
+            txt = cfg.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r'\[remote\s+"origin"\][^\[]*?url\s*=\s*(?:https?://github\.com/|git@github\.com:)([\w.\-]+/[\w.\-]+?)(?:\.git)?\s*$', txt, re.M)
+            if m:
+                return m.group(1).strip("/")
+    except OSError:
+        pass
+    return DEFAULT_REPO
+
+
+REPO = (config.env("PEAKCUT_UPDATE_REPO") or _detect_git_repo() or DEFAULT_REPO).strip().strip("/")
 BRANCH = (config.env("PEAKCUT_UPDATE_BRANCH") or "main").strip()
 ON = config.env("PEAKCUT_UPDATE_CHECK", "1") != "0" and bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", REPO))
 EVERY = 60
 UA = {"User-Agent": "PeakCut-update-check"}
-_state = {"checked": 0.0, "result": None, "seen": "", "notes": None}
+_state = {"checked": 0.0, "result": None, "seen": "", "notes": None, "notified": ""}
 _lock = threading.Lock()
 _started = False
 
@@ -122,9 +142,37 @@ def check(force: bool = False):
             return None
         _state["result"] = {"current": here[:7], "latest": top[:7], "behind": got[0] if got else None,
                             "notes": got[1] if got else [], "url": f"https://github.com/{REPO}/commits/{BRANCH}",
+                            "repo": REPO, "branch": BRANCH,
                             # the new files are already in the folder (git pull was run): only a restart is left
                             "restart": on_disk == top}
+        if _state["notified"] != top:
+            _state["notified"] = top
+            _notify_owners(_state["result"])
         return _state["result"]
+
+
+def _notify_owners(info: dict):
+    """Send an in-app bell + chime toast notification to the owner / admins once per newly discovered GitHub commit."""
+    try:
+        import sqlalchemy as sa
+        from . import auth, db, notices
+        behind = info.get("behind")
+        notes = info.get("notes") or []
+        headline = notes[0]["title"] if notes else f"New commit {info['latest']} on {REPO}"
+        title = f"Update available ({behind} new change{'s' if behind != 1 else ''})" if behind else f"Update available ({info['latest']})"
+        body = f"{headline} — Tap to open Settings → Updates and click Update now."
+        uids = []
+        if not config.ACCOUNTS:
+            u = auth._local
+            if u:
+                uids = [u.id]
+        else:
+            with db.engine.connect() as c:
+                uids = [r[0] for r in c.execute(sa.select(db.users.c.id).where(db.users.c.is_admin == sa.true(), db.users.c.disabled == sa.false()))]
+        for uid in uids:
+            notices.add(uid, "update", title, body, "/app/settings/updates", ref=f"ghupdate:{info['latest']}")
+    except Exception:  # noqa: BLE001 - never fail an update check if the database isn't initialized yet
+        pass
 
 
 def latest():
@@ -227,7 +275,7 @@ def state() -> dict:
     ok, why = can_install()
     return {"can": ok, "why": why, "auto": auto_on(), "doing": _inst["doing"], "error": _inst["error"],
             "percent": next((n for start, n in STEPS if _inst["doing"].startswith(start)), 0),
-            "version": (RUNNING or "")[:7]}
+            "version": (RUNNING or "")[:7], "repo": REPO, "branch": BRANCH}
 
 
 def _starts_ok():
@@ -243,7 +291,7 @@ def _download():
     """Fetch the new version and what it needs. Puts the old one back if anything fails. True when something changed."""
     old = _git("rev-parse", "HEAD", timeout=30)
     _inst["doing"] = "Downloading the new version"
-    _git("pull", "--ff-only", "--quiet")
+    _git("pull", "--ff-only", "--quiet", f"https://github.com/{REPO}.git", BRANCH)
     new = _git("rev-parse", "HEAD", timeout=30)
     if new == old:
         return new != RUNNING                       # already downloaded earlier: only a restart is left
@@ -254,6 +302,15 @@ def _download():
                                capture_output=True, text=True, timeout=1800)
             if r.returncode != 0:
                 raise RuntimeError("Installing the requirements failed: " + (r.stderr or "").strip()[-200:])
+        if _git("diff", "--name-only", old, new, "--", "studio/launcher.py", "web/brand/peakcut.ico", "web/brand/app-icon.png", timeout=60):
+            try:
+                from . import launcher
+                if os.name == "nt":
+                    launcher.build_windows_app()
+                elif sys.platform == "darwin":
+                    launcher.build_mac_app()
+            except Exception:  # noqa: BLE001
+                pass
         _inst["doing"] = "Checking the new version"
         _starts_ok()
     except Exception:

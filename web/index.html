@@ -2671,7 +2671,7 @@ function meAvatar(u) {
   const [a, b] = GRADS[h % GRADS.length];
   return `<span class="avatar me-pic" style="background:linear-gradient(135deg,${a},${b});color:#fff">${esc((u.name || "?")[0].toUpperCase())}</span>`;
 }
-const NT_ICON = {live: "radio", clips: "scissors", post: "warn", fail: "warn", account: "user", feedback: "chat"};
+const NT_ICON = {live: "radio", clips: "scissors", post: "warn", fail: "warn", account: "user", feedback: "chat", update: "up"};
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : new Date(t * 1000).toLocaleDateString([], {day: "numeric", month: "short"}); };
 function closePops(except) { ["bellpop", "acctpop"].forEach(id => { const p = $("#" + id); if (p !== except && !p.hidden) { p.classList.remove("open"); setTimeout(() => { if (!p.classList.contains("open")) p.hidden = true; }, 180); } });
   $$('[data-act="acctmenu"]').forEach(b => b.setAttribute("aria-expanded", String(except?.id === "acctpop"))); }
@@ -5958,11 +5958,20 @@ async function drawSettings() {
     }
     if (tab === "updates") {
       const u = await api("/api/update");
-      body.innerHTML = `<section class="set-sec"><h2>Updates</h2><p class="help">PeakCut looks for a new version on GitHub every minute. Updating keeps your settings, keys, videos and clips.</p>
-        <dl class="kv"><div><dt>This version</dt><dd>${esc(u.version || "unknown")}</dd></div><div><dt>Newer version</dt><dd>${u.found ? `<span class="pill warn">Available</span>` : `<span class="pill ok">${ic("check")}You're up to date</span>`}</dd></div></dl>
-        ${u.found && u.can ? `<div class="row" style="margin:14px 0"><button class="btn primary" data-act="updnow">Update now</button></div>` : ""}
-        <label class="sw" style="margin-top:16px"><input type="checkbox" id="upd_auto" ${u.auto ? "checked" : ""} ${u.can || u.auto ? "" : "disabled"}>Update automatically</label>
-        <p class="help" style="margin-top:8px">${u.can ? "When it's on, a new version is installed by itself while nothing is recording or being made, and PeakCut restarts. Off by default." : esc(u.why)}</p></section>`;
+      const repoUrl = `https://github.com/${u.repo || "ChaniduRathnayake/PeakCut"}`;
+      const f = u.found;
+      body.innerHTML = `<section class="set-sec"><h2>Updates</h2><p class="help">PeakCut checks <a class="lnk" href="${esc(repoUrl)}" target="_blank" rel="noopener"><b>${esc(u.repo || "ChaniduRathnayake/PeakCut")}</b></a> (${esc(u.branch || "main")}) every minute and notifies you with a banner and bell chime whenever a new commit is pushed. Updating keeps all your settings, keys, videos, projects and clips.</p>
+        <dl class="kv">
+          <div><dt>Update source</dt><dd><a class="lnk" href="${esc(repoUrl)}" target="_blank" rel="noopener">${esc(u.repo || "ChaniduRathnayake/PeakCut")} (${esc(u.branch || "main")})</a></dd></div>
+          <div><dt>Running version</dt><dd><code>${esc(u.version || "unknown")}</code></dd></div>
+          <div><dt>Status</dt><dd>${f ? `<span class="pill warn">${f.restart ? "Downloaded · restart needed" : f.behind ? `${f.behind} update${f.behind === 1 ? "" : "s"} available (${esc(f.latest)})` : `New version (${esc(f.latest)})`}</span>` : `<span class="pill ok">${ic("check")}Up to date</span>`}</dd></div>
+        </dl>
+        ${f && f.notes?.length ? `<div class="upd" style="margin:14px 0"><h3>What's in this update</h3><ul>${f.notes.map(n => `<li><code>${esc(n.sha)}</code> ${esc(n.title)} <small>${esc(n.date)}</small></li>`).join("")}</ul></div>` : ""}
+        <div class="row" style="margin:14px 0;gap:8px">
+          ${f && u.can ? `<button class="btn primary" data-act="updnow">${ic("up")}Update now</button>` : ""}
+          <button class="btn" data-act="updcheck">${ic("search")}Check for updates now</button>
+        </div>
+        <label class="sw" style="margin-top:16px"><input type="checkbox" id="upd_auto" ${u.auto ? "checked" : ""} ${u.can || u.auto ? "" : "disabled"}><span>Update automatically<small>${u.can ? "When switched on, new pushes to your GitHub repo install automatically whenever nothing is recording or rendering, then PeakCut restarts itself." : esc(u.why)}</small></span></label></section>`;
     }
     if (tab === "speech") {
       const r = await api("/api/speech"), hw = r.hardware || {};
@@ -6816,6 +6825,17 @@ document.addEventListener("click", async e => {
       return;
     }
     if (a === "updhow") return updateHow();
+    if (a === "updcheck") {
+      b.disabled = true; const orig = b.innerHTML; b.textContent = "Checking GitHub…";
+      try {
+        const res = await send("/api/update/check", {});
+        S.status.update = res.found; S.status.updater = res;
+        drawShell();
+        if (S.view === "settings" && S.stab === "updates") await drawSettings();
+        toast(res.found ? `New update found (${res.found.latest})! Click Update now to install.` : `You're on the latest commit (${res.version}) from ${res.repo}.`, "ok");
+      } finally { b.disabled = false; b.innerHTML = orig; }
+      return;
+    }
     if (a === "updnow") {
       if ($("#formdlg").open) $("#formdlg").close();
       b.disabled = true;

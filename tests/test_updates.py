@@ -93,11 +93,29 @@ def boom(*a, **k):
 updates.httpx.get = boom
 check("offline for a moment: the notice stays, no error", updates.check(force=True), shown)
 
-# ---- only the owner is told
+# ---- only the owner is told (banner + bell notification + /api/update/check)
 updates.httpx.get = fake_get
 c = TestClient(server.app, base_url="http://127.0.0.1:8765")
 st = c.get("/api/status").json()
 check("the owner's dashboard gets the notice", (st["update"] or {}).get("behind"), 2)
+check("update repo defaults / auto-detects ChaniduRathnayake/PeakCut", updates.REPO, "ChaniduRathnayake/PeakCut")
+chk_res = c.post("/api/update/check", headers={"Origin": "http://127.0.0.1:8765"}).json()
+check("POST /api/update/check triggers immediate check and returns repo + found info",
+      (chk_res["repo"], (chk_res["found"] or {}).get("latest")), ("ChaniduRathnayake/PeakCut", "1111111"))
+
+# Verify bell notification is recorded once per new GitHub commit
+updates._state["notified"] = ""
+updates.check(force=True)
+notifs = c.get("/api/notifications").json()["items"]
+check("finding a new commit on GitHub sends an in-app bell notification linking to /app/settings/updates",
+      any(n["kind"] == "update" and n["link"] == "/app/settings/updates" and "Update available" in n["title"] for n in notifs), True)
+
+# Verify .git/config remote origin auto-detection
+config.ROOT = fake
+(fake / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/ChaniduRathnayake/PeakCut.git\n', encoding="utf-8")
+check("_detect_git_repo reads owner/repo directly from .git/config remote origin", updates._detect_git_repo(), "ChaniduRathnayake/PeakCut")
+config.ROOT = real_root
+
 updates.ON = False
 check("PEAKCUT_UPDATE_CHECK=0: never asks, never tells", (updates.check(force=True), c.get("/api/status").json()["update"]), (None, None))
 

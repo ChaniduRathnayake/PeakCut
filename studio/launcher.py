@@ -524,10 +524,43 @@ def run_gui(port: int = None) -> bool:
             font=(ui_font, 9, "bold"), bg=CARD, fg=WARN, anchor="w",
         ).pack(fill="x", pady=(4, 0))
 
+    upd_bar = tk.Frame(root, bg="#2E2014", padx=14, pady=8)
+    upd_txt = tk.Label(upd_bar, text="", font=(ui_font, 9, "bold"), bg="#2E2014", fg="#FFD9BC", anchor="w")
+    upd_txt.pack(side="left", fill="x", expand=True)
+
+    def do_launcher_update():
+        set_notice("Updating from GitHub…", WARN, 30.0)
+
+        def bg():
+            base = f"http://127.0.0.1:{port}"
+            if server_running(port):
+                try:
+                    httpx.post(base + "/api/update/install", headers={"Origin": base}, timeout=8)
+                    root.after(0, upd_bar.pack_forget)
+                    set_notice("✓ Installing & restarting…", OK, 12.0)
+                    return
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                from . import updates as _upd
+                _upd._download()
+                root.after(0, upd_bar.pack_forget)
+                set_notice("✓ Updated! Starting server…", OK, 5.0)
+                launch._start(port)
+            except Exception as e:  # noqa: BLE001
+                set_notice(f"Update error: {str(e)[:32]}", WARN, 6.0)
+        threading.Thread(target=bg, daemon=True).start()
+
+    tk.Button(
+        upd_bar, text="Update Now", command=do_launcher_update,
+        bg=ACCENT, fg="#1E140E", activebackground="#F27A1F",
+        font=(ui_font, 9, "bold"), relief="flat", bd=0, cursor="hand2", padx=10, pady=3,
+    ).pack(side="right")
+
     btns = tk.Frame(root, bg=BG, padx=22)
     btns.pack(fill="x", pady=(0, 12))
 
-    state = {"up": False, "tail": "", "alive": True, "notice_until": 0.0}
+    state = {"up": False, "tail": "", "alive": True, "notice_until": 0.0, "upd": None}
 
     def set_notice(txt: str, color: str, seconds: float = 3.5):
         state["notice_until"] = time.time() + seconds
@@ -633,22 +666,41 @@ def run_gui(port: int = None) -> bool:
 
     threading.Thread(target=load_hw_bg, daemon=True).start()
 
-    # Background health & log tail watcher (zero main-thread HTTP blocking!)
+    # Background health, log tail & GitHub update watcher (zero main-thread HTTP blocking!)
     def monitor_loop():
+        from . import updates as _upd
+        ticks = 0
         while state["alive"]:
             state["up"] = server_running(port)
             state["tail"] = _read_log_tail(log_file)
+            if ticks % 45 == 0:
+                try:
+                    state["upd"] = _upd.check()
+                except Exception:  # noqa: BLE001
+                    pass
+            ticks += 1
             time.sleep(1.2)
 
     threading.Thread(target=monitor_loop, daemon=True).start()
 
     last_tail = [""]
+    shown_upd = [""]
 
     def paint_ui():
         if not state["alive"]:
             return
         if time.time() >= state["notice_until"]:
             status_lbl.config(text="● Running" if state["up"] else "○ Stopped", fg=OK if state["up"] else DIM)
+        u = state.get("upd")
+        u_key = u["latest"] if isinstance(u, dict) and u.get("latest") else ""
+        if u_key != shown_upd[0]:
+            shown_upd[0] = u_key
+            if u_key:
+                behind_s = f"{u['behind']} new commit{'s' if u['behind'] != 1 else ''}" if u.get("behind") else f"commit {u_key}"
+                upd_txt.config(text=f"⬆ Update available on {u.get('repo', 'GitHub')} ({behind_s})")
+                upd_bar.pack(fill="x", padx=22, pady=(0, 10), before=btns)
+            else:
+                upd_bar.pack_forget()
         tail = state["tail"]
         if tail and tail != last_tail[0]:
             last_tail[0] = tail
