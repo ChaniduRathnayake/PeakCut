@@ -207,7 +207,10 @@ def build_mac_app(dest_dir: Path = None) -> Path:
     if target_root == config.ROOT:
         targets += [config.ROOT / "Launcher.command", config.ROOT / "start.command", config.ROOT / "setup.command"]
     _stamp_mac_icon(png, targets)
-    subprocess.run(["touch", str(app_path)], capture_output=True)
+    try:
+        os.utime(app_path, None)
+    except OSError:
+        pass
     return app_path
 
 

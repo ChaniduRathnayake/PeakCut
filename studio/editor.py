@@ -1205,8 +1205,9 @@ def export_project(pid: str, save_to_library: bool = False) -> dict:
                     next_in += 1
                     inputs += ["-loop", "1", "-t", f"{dur:.2f}", "-i", str(mask_png)]
                     fc.append(
-                        f"[{m_idx}:v]fps={fps},format=gray,scale=rw:rh,setpts=PTS-STARTPTS+{st:.3f}/TB[mk{idx}];"
-                        f"[{lbl}][mk{idx}]alphamerge[vm{idx}]"
+                        f"[{m_idx}:v]fps={fps},format=gray,setpts=PTS-STARTPTS+{st:.3f}/TB[mk0_{idx}];"
+                        f"[mk0_{idx}][{lbl}]scale2ref=flags=bilinear[mk{idx}][vref{idx}];"
+                        f"[vref{idx}][mk{idx}]alphamerge[vm{idx}]"
                     )
                     lbl = f"vm{idx}"
 
