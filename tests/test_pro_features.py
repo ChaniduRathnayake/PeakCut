@@ -187,8 +187,11 @@ check("launcher.build_mac_app creates a valid PeakCut.app bundle with Info.plist
       (True, True, True, True))
 check("Windows launcher C# stub and peakcut.ico are ready for csc.exe / shortcut compilation",
       ("pythonw.exe" in launcher._WIN_LAUNCHER_CS, "-m studio.launcher" in launcher._WIN_LAUNCHER_CS,
-       (config.ROOT / "web" / "brand" / "peakcut.ico").is_file(), launcher.build_windows_app(app_dir) == [] if os.name != "nt" else True),
-      (True, True, True, True))
+       "SetCurrentProcessExplicitAppUserModelID" in launcher._WIN_LAUNCHER_CS,
+       (config.ROOT / "web" / "brand" / "peakcut.ico").is_file(),
+       (any(p.name == "PeakCut.exe" and p.stat().st_size > 2048 for p in launcher.build_windows_app(app_dir))
+        if os.name == "nt" and launcher._find_windows_csc() else launcher.build_windows_app(app_dir) == [])),
+      (True, True, True, True, True))
 
 # ---- Star on GitHub repo URL & update repo point to ChaniduRathnayake/PeakCut
 from studio import updates as _updates

@@ -32,15 +32,25 @@ $made -join "`n"
 
 
 def _target() -> str:
+    if os.name == "nt":
+        exe = config.ROOT / "PeakCut.exe"
+        if not exe.is_file():
+            try:
+                from . import launcher
+                launcher.build_windows_app()
+            except Exception:  # noqa: BLE001
+                pass
+        if exe.is_file():
+            return str(exe)
     p = Path(sys.executable)
     quiet = p.with_name("pythonw.exe")             # no black window when the icon is clicked
     return str(quiet if quiet.is_file() else p)
 
 
-def _arguments(port: int) -> list:
+def _arguments(port: int, for_exe: bool = False) -> list:
     """What the icon runs. A data or models folder given only to this run (not written in .env or storage.json) is
     written into the icon, or it would open an empty PeakCut with none of the videos or keys."""
-    args = ["-m", "studio.launch", "--port", str(int(port))]
+    args = ["--quick", "--port", str(int(port))] if for_exe else ["-m", "studio.launch", "--port", str(int(port))]
     try:
         written = (config.ROOT / ".env").read_text(encoding="utf-8")
     except OSError:
@@ -54,10 +64,13 @@ def _arguments(port: int) -> list:
 
 def create(port: int, folder: str = "") -> list:
     """Make the icon; returns where it was put. `folder` is only for testing."""
-    parts = _arguments(port)
+    tgt = _target()
+    is_exe = os.name == "nt" and Path(tgt).name.lower() == "peakcut.exe"
+    parts = _arguments(port, for_exe=is_exe)
     args = subprocess.list2cmdline(parts)
     if os.name == "nt":
-        env = {**os.environ, "PC_FOLDERS": folder, "PC_TARGET": _target(), "PC_ARGS": args, "PC_ROOT": str(config.ROOT), "PC_ICON": str(ICON)}
+        icon_src = tgt if is_exe else str(ICON)
+        env = {**os.environ, "PC_FOLDERS": folder, "PC_TARGET": tgt, "PC_ARGS": args, "PC_ROOT": str(config.ROOT), "PC_ICON": icon_src}
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _WINDOWS], env=env, capture_output=True,
                            text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
         if r.returncode != 0:

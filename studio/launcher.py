@@ -28,46 +28,111 @@ from . import config, launch, render, shortcut, tools, transcribe
 _WIN_LAUNCHER_CS = r"""using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+[assembly: AssemblyTitle("PeakCut Studio")]
+[assembly: AssemblyDescription("PeakCut AI Video Clipping & Multi-Track Studio Launcher")]
+[assembly: AssemblyCompany("PeakCut")]
+[assembly: AssemblyProduct("PeakCut Studio")]
+[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyFileVersion("2.1.0.0")]
 
 static class PeakCutLauncher
 {
+    [DllImport("shell32.dll", SetLastError = true)]
+    static extern void SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    static string QuoteArg(string a)
+    {
+        if (string.IsNullOrEmpty(a)) return "\"\"";
+        if (a.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return a;
+        return "\"" + a.Replace("\"", "\\\"") + "\"";
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
-        string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
-        string pyw = Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
-        string py = Path.Combine(root, ".venv", "Scripts", "python.exe");
-        string setup = Path.Combine(root, "setup.bat");
-        string argTail = args.Length > 0 ? " \"" + string.Join("\" \"", args) + "\"" : "";
+        try { SetCurrentProcessExplicitAppUserModelID("app.peakcut.launcher"); } catch { }
 
-        ProcessStartInfo psi = new ProcessStartInfo();
-        psi.WorkingDirectory = root;
-        if (File.Exists(pyw))
+        bool quick = false;
+        foreach (string a in args) { if (a == "--quick") quick = true; }
+
+        bool createdNew = true;
+        using (Mutex mtx = new Mutex(true, "Local\\PeakCutStudioLauncherSingleInstance", out createdNew))
         {
-            psi.FileName = pyw;
-            psi.Arguments = "-m studio.launcher" + argTail;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
+            if (!createdNew && !quick)
+            {
+                IntPtr existing = FindWindow(null, "PeakCut Studio");
+                if (existing == IntPtr.Zero) existing = FindWindow(null, "PeakCut Launcher");
+                if (existing != IntPtr.Zero)
+                {
+                    ShowWindow(existing, 9); // SW_RESTORE
+                    SetForegroundWindow(existing);
+                    return 0;
+                }
+            }
+
+            string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            string pyw = Path.Combine(root, ".venv", "Scripts", "pythonw.exe");
+            string py = Path.Combine(root, ".venv", "Scripts", "python.exe");
+            string setup = Path.Combine(root, "setup.bat");
+
+            string argTail = "";
+            foreach (string a in args) { argTail += " " + QuoteArg(a); }
+
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.WorkingDirectory = root;
+            if (File.Exists(pyw))
+            {
+                psi.FileName = pyw;
+                psi.Arguments = "-m studio.launcher" + argTail;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+            }
+            else if (File.Exists(py))
+            {
+                psi.FileName = py;
+                psi.Arguments = "-m studio.launcher" + argTail;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+            }
+            else if (File.Exists(setup))
+            {
+                psi.FileName = "cmd.exe";
+                psi.Arguments = "/c \"" + setup + "\"";
+                psi.UseShellExecute = true;
+            }
+            else
+            {
+                MessageBoxW(IntPtr.Zero, "PeakCut virtual environment (.venv) was not found in:\n" + root + "\n\nRun setup.bat first.", "PeakCut Studio", 0x10);
+                return 1;
+            }
+
+            try
+            {
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBoxW(IntPtr.Zero, "Could not launch PeakCut:\n" + ex.Message, "PeakCut Studio", 0x10);
+                return 1;
+            }
+            return 0;
         }
-        else if (File.Exists(py))
-        {
-            psi.FileName = py;
-            psi.Arguments = "-m studio.launcher" + argTail;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-        }
-        else if (File.Exists(setup))
-        {
-            psi.FileName = "cmd.exe";
-            psi.Arguments = "/c \"" + setup + "\"";
-            psi.UseShellExecute = true;
-        }
-        else
-        {
-            return 1;
-        }
-        Process.Start(psi);
-        return 0;
     }
 }
 """
@@ -76,7 +141,15 @@ _WIN_SHORTCUT_PS = r"""
 $ErrorActionPreference = 'Stop'
 $shell = New-Object -ComObject WScript.Shell
 $made = @()
-foreach ($folder in $env:PC_FOLDERS.Split('|')) {
+$raw = $env:PC_FOLDERS
+$targets = @()
+if ($raw -eq '__AUTO__') {
+  $targets += [Environment]::GetFolderPath('Desktop')
+  $targets += [Environment]::GetFolderPath('Programs')
+} else {
+  $targets += $raw.Split('|')
+}
+foreach ($folder in ($targets | Select-Object -Unique)) {
   if (-not $folder) { continue }
   if (-not (Test-Path $folder)) { continue }
   $path = Join-Path $folder 'PeakCut.lnk'
@@ -84,7 +157,7 @@ foreach ($folder in $env:PC_FOLDERS.Split('|')) {
   $link.TargetPath = $env:PC_TARGET
   if ($env:PC_ARGS) { $link.Arguments = $env:PC_ARGS }
   $link.WorkingDirectory = $env:PC_ROOT
-  if ($env:PC_ICON -and (Test-Path $env:PC_ICON)) { $link.IconLocation = $env:PC_ICON }
+  if ($env:PC_ICON -and (Test-Path $env:PC_ICON)) { $link.IconLocation = "$($env:PC_ICON),0" }
   $link.Description = 'PeakCut Studio Launcher'
   $link.Save()
   $made += $path
@@ -268,19 +341,15 @@ def build_windows_app(dest_dir: Path = None, install_shortcuts: bool = False) ->
         if not exe_out.is_file():
             folders.append(str(target_root))
         if install_shortcuts:
-            desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
-            start_menu = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-            for d in (desktop, start_menu):
-                if d.is_dir():
-                    folders.append(str(d))
+            folders.append("__AUTO__")
         if folders:
             env = {
                 **os.environ,
-                "PC_FOLDERS": "|".join(folders),
+                "PC_FOLDERS": "__AUTO__" if folders == ["__AUTO__"] else "|".join(folders),
                 "PC_TARGET": sc_target,
                 "PC_ARGS": sc_args,
                 "PC_ROOT": str(config.ROOT),
-                "PC_ICON": str(ico),
+                "PC_ICON": str(exe_out if exe_out.is_file() else ico),
             }
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             r = subprocess.run(
@@ -319,8 +388,62 @@ def _sh_quote(s: str) -> str:
     return shlex.quote(s)
 
 
+def _enable_windows_dpi_awareness() -> None:
+    """Enable Per-Monitor v2 High-DPI awareness on Windows 10/11 so fonts and icons never look blurry."""
+    if os.name != "nt":
+        return
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # type: ignore[attr-defined]
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _apply_windows_dark_titlebar(root) -> None:
+    """Apply Windows 10/11 immersive dark mode (`DWMWA_USE_IMMERSIVE_DARK_MODE`) to the Tkinter window caption."""
+    if os.name != "nt":
+        return
+    try:
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()  # type: ignore[attr-defined]
+        val = ctypes.c_int(1)
+        for attr in (20, 19):  # 20 = Win11 / Win10 20H1+, 19 = older Win10
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(  # type: ignore[attr-defined]
+                hwnd, attr, ctypes.byref(val), ctypes.sizeof(val)
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _read_log_tail(log_file: Path, max_bytes: int = 8192) -> str:
+    """Read only the last `max_bytes` of `peakcut.log` so multi-megabyte server logs never slow down the GUI."""
+    if not log_file.is_file():
+        return "Ready. Click 'Start & Open PeakCut' to begin.\n"
+    try:
+        with log_file.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes), os.SEEK_SET)
+            raw = f.read()
+        text = raw.decode("utf-8", errors="replace")
+        if size > max_bytes and "\n" in text:
+            text = text.split("\n", 1)[1]
+        return text[-4000:]
+    except OSError:
+        return ""
+
+
 def run_gui(port: int = None) -> bool:
     """Open the native Tkinter PeakCut Control Center window. Returns False if Tkinter is unavailable."""
+    _enable_windows_dpi_awareness()
     try:
         import tkinter as tk
         from tkinter import scrolledtext
@@ -336,12 +459,20 @@ def run_gui(port: int = None) -> bool:
     port = port or config.PORT
     url = f"http://127.0.0.1:{port}/app"
     log_file = config.DATA_DIR / "peakcut.log"
+    ui_font = "Segoe UI" if os.name == "nt" else "Helvetica"
+    mono_font = "Consolas" if os.name == "nt" else "Courier"
 
     root = tk.Tk()
-    root.title("PeakCut Launcher")
-    root.geometry("590x450")
-    root.minsize(540, 410)
-    root.configure(bg="#111318")
+    root.title("PeakCut Studio")
+    win_w, win_h = 640, 480
+    scr_w, scr_h = root.winfo_screenwidth(), root.winfo_screenheight()
+    pos_x = max(20, (scr_w - win_w) // 2)
+    pos_y = max(20, (scr_h - win_h) // 2)
+    root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
+    root.minsize(580, 430)
+    root.configure(bg="#14100E")
+    _apply_windows_dark_titlebar(root)
+
     icon_png = config.ROOT / "web" / "brand" / "app-icon.png"
     icon_ico = config.ROOT / "web" / "brand" / "peakcut.ico"
     header_logo = None
@@ -351,7 +482,7 @@ def run_gui(port: int = None) -> bool:
             if os.name != "nt":
                 root.iconphoto(True, _icon_img)
             root._icon_ref = _icon_img  # type: ignore[attr-defined]
-            scale = max(1, _icon_img.width() // 32)
+            scale = max(1, _icon_img.width() // 36)
             header_logo = _icon_img.subsample(scale, scale)
             root._logo_ref = header_logo  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001
@@ -362,98 +493,191 @@ def run_gui(port: int = None) -> bool:
         except Exception:  # noqa: BLE001
             pass
 
-    BG, CARD, FG, DIM, ACCENT, OK, WARN = "#111318", "#1A1D24", "#F3F4F6", "#9CA3AF", "#FF7A1A", "#22C55E", "#F59E0B"
+    BG, CARD, FG, DIM, ACCENT, OK, WARN = "#14100E", "#221A16", "#F4EEEA", "#A99A91", "#FF8B33", "#22C55E", "#F59E0B"
 
-    head = tk.Frame(root, bg=BG, padx=20, pady=16)
+    head = tk.Frame(root, bg=BG, padx=22, pady=16)
     head.pack(fill="x")
     if header_logo is not None:
-        tk.Label(head, image=header_logo, bg=BG).pack(side="left", padx=(0, 10))
-    tk.Label(head, text="PeakCut Studio", font=("Helvetica", 18, "bold"), bg=BG, fg=FG).pack(side="left")
-    status_lbl = tk.Label(head, text="Checking…", font=("Helvetica", 11, "bold"), bg=CARD, fg=WARN, padx=10, pady=4)
+        tk.Label(head, image=header_logo, bg=BG).pack(side="left", padx=(0, 12))
+    title_col = tk.Frame(head, bg=BG)
+    title_col.pack(side="left")
+    tk.Label(title_col, text="PeakCut Studio", font=(ui_font, 16, "bold"), bg=BG, fg=FG, anchor="w").pack(anchor="w")
+    tk.Label(title_col, text="AI Clipping · Movie Studio · OpenCut Timeline Editor", font=(ui_font, 9), bg=BG, fg=DIM, anchor="w").pack(anchor="w")
+
+    status_lbl = tk.Label(head, text="Checking…", font=(ui_font, 10, "bold"), bg=CARD, fg=WARN, padx=12, pady=5)
     status_lbl.pack(side="right")
 
-    hw = hardware_summary()
     info = tk.Frame(root, bg=CARD, padx=16, pady=12)
-    info.pack(fill="x", padx=20, pady=(0, 12))
-    tk.Label(info, text=f"Video GPU:  {hw['video']}", font=("Helvetica", 11), bg=CARD, fg=FG, anchor="w").pack(fill="x")
-    tk.Label(info, text=f"Speech ASR: {hw['speech']}", font=("Helvetica", 11), bg=CARD, fg=FG, anchor="w").pack(fill="x", pady=(3, 0))
-    ff_txt = "FFmpeg: Ready" if hw["ffmpeg"] else "FFmpeg: Missing (run setup script)"
-    tk.Label(info, text=f"{ff_txt}   ·   Address: http://127.0.0.1:{port}", font=("Helvetica", 10), bg=CARD, fg=DIM, anchor="w").pack(fill="x", pady=(4, 0))
+    info.pack(fill="x", padx=22, pady=(0, 12))
+    vid_lbl = tk.Label(info, text="Video GPU:  Detecting hardware…", font=(ui_font, 10), bg=CARD, fg=FG, anchor="w")
+    vid_lbl.pack(fill="x")
+    asr_lbl = tk.Label(info, text="Speech ASR: Detecting hardware…", font=(ui_font, 10), bg=CARD, fg=FG, anchor="w")
+    asr_lbl.pack(fill="x", pady=(3, 0))
+    addr_lbl = tk.Label(info, text=f"Checking FFmpeg…   ·   http://127.0.0.1:{port}", font=(ui_font, 9), bg=CARD, fg=DIM, anchor="w")
+    addr_lbl.pack(fill="x", pady=(4, 0))
 
-    btns = tk.Frame(root, bg=BG, padx=20)
+    # Warn if running on Windows inside a path > 100 chars (260-char DLL limit)
+    if os.name == "nt" and len(str(config.ROOT)) > 100:
+        tk.Label(
+            info,
+            text=f"⚠ Long folder path ({len(str(config.ROOT))} chars). C:\\PeakCut is recommended for speech DLLs.",
+            font=(ui_font, 9, "bold"), bg=CARD, fg=WARN, anchor="w",
+        ).pack(fill="x", pady=(4, 0))
+
+    btns = tk.Frame(root, bg=BG, padx=22)
     btns.pack(fill="x", pady=(0, 12))
 
+    state = {"up": False, "tail": "", "alive": True, "notice_until": 0.0}
+
+    def set_notice(txt: str, color: str, seconds: float = 3.5):
+        state["notice_until"] = time.time() + seconds
+        root.after(0, lambda: status_lbl.config(text=txt, fg=color))
+
     def do_start_open():
-        status_lbl.config(text="Starting…", fg=WARN)
+        set_notice("Starting…", WARN, 8.0)
+
         def bg():
             if not server_running(port):
                 launch._start(port)
                 for _ in range(90):
                     if server_running(port):
                         break
-                    time.sleep(0.5)
+                    time.sleep(0.4)
             if server_running(port):
+                state["up"] = True
+                set_notice("● Running", OK, 1.0)
                 launch._window(url)
+            else:
+                set_notice("Start failed — check log", WARN, 6.0)
+        threading.Thread(target=bg, daemon=True).start()
+
+    def do_restart():
+        set_notice("Restarting…", WARN, 10.0)
+
+        def bg():
+            stop_server(port)
+            time.sleep(0.5)
+            launch._start(port)
+            for _ in range(90):
+                if server_running(port):
+                    state["up"] = True
+                    set_notice("● Running", OK, 1.5)
+                    return
+                time.sleep(0.4)
+            set_notice("Restart timed out", WARN, 5.0)
         threading.Thread(target=bg, daemon=True).start()
 
     def do_stop():
-        status_lbl.config(text="Stopping…", fg=WARN)
-        threading.Thread(target=lambda: stop_server(port), daemon=True).start()
+        set_notice("Stopping…", WARN, 5.0)
+
+        def bg():
+            stop_server(port)
+            state["up"] = False
+            set_notice("○ Stopped", DIM, 1.0)
+        threading.Thread(target=bg, daemon=True).start()
 
     def do_make_icon():
-        status_lbl.config(text="Creating icon…", fg=WARN)
+        set_notice("Creating icon…", WARN, 10.0)
+
         def bg():
             try:
                 create_desktop_launcher(port)
-                root.after(0, lambda: status_lbl.config(text="✓ Desktop Icon Ready", fg=OK))
+                set_notice("✓ Desktop & Start Menu Ready", OK, 4.0)
             except Exception:  # noqa: BLE001
-                root.after(0, lambda: status_lbl.config(text="Icon failed", fg=WARN))
+                set_notice("Shortcut failed", WARN, 4.0)
         threading.Thread(target=bg, daemon=True).start()
 
-    tk.Button(btns, text="▶  Start & Open PeakCut", command=do_start_open, bg=ACCENT, fg="#111318",
-              activebackground="#FF9240", font=("Helvetica", 11, "bold"), relief="flat", padx=14, pady=8).pack(side="left", padx=(0, 8))
-    tk.Button(btns, text="Stop Server", command=do_stop, bg=CARD, fg=FG,
-              activebackground="#272B36", font=("Helvetica", 11), relief="flat", padx=12, pady=8).pack(side="left", padx=(0, 8))
-    tk.Button(btns, text="Desktop Icon", command=do_make_icon, bg=CARD, fg=FG,
-              activebackground="#272B36", font=("Helvetica", 11), relief="flat", padx=12, pady=8).pack(side="left", padx=(0, 8))
-    tk.Button(btns, text="Data Folder", command=lambda: open_folder(config.DATA_DIR), bg=CARD, fg=FG,
-              activebackground="#272B36", font=("Helvetica", 11), relief="flat", padx=12, pady=8).pack(side="left")
+    def mk_btn(parent, text, cmd, primary=False):
+        b = tk.Button(
+            parent, text=text, command=cmd,
+            bg=ACCENT if primary else CARD,
+            fg="#1E140E" if primary else FG,
+            activebackground="#F27A1F" if primary else "#312520",
+            activeforeground="#1E140E" if primary else FG,
+            font=(ui_font, 10, "bold" if primary else "normal"),
+            relief="flat", bd=0, cursor="hand2",
+            padx=14 if primary else 11, pady=7,
+        )
+        b.pack(side="left", padx=(0, 7))
+        return b
 
-    tk.Label(root, text="Server Activity Log", font=("Helvetica", 10, "bold"), bg=BG, fg=DIM, anchor="w", padx=20).pack(fill="x")
-    log_box = scrolledtext.ScrolledText(root, height=10, bg="#0B0D11", fg="#D1D5DB", insertbackground=FG,
-                                        font=("Courier", 10), relief="flat", padx=10, pady=8)
-    log_box.pack(fill="both", expand=True, padx=20, pady=(4, 16))
+    mk_btn(btns, "▶  Start & Open Studio", do_start_open, primary=True)
+    mk_btn(btns, "Restart", do_restart)
+    mk_btn(btns, "Stop", do_stop)
+    mk_btn(btns, "Desktop Icon", do_make_icon)
+    mk_btn(btns, "Data Folder", lambda: open_folder(config.DATA_DIR))
+
+    tk.Label(root, text="Server Activity Log", font=(ui_font, 9, "bold"), bg=BG, fg=DIM, anchor="w", padx=22).pack(fill="x")
+    log_box = scrolledtext.ScrolledText(
+        root, height=10, bg="#0D0A08", fg="#E5DDD7", insertbackground=FG,
+        font=(mono_font, 9), relief="flat", bd=0, padx=10, pady=8,
+    )
+    log_box.pack(fill="both", expand=True, padx=22, pady=(4, 18))
     log_box.config(state="disabled")
+
+    # Detect GPU / FFmpeg hardware asynchronously so window opens instantaneously
+    def load_hw_bg():
+        try:
+            hw = hardware_summary()
+            ff_txt = "FFmpeg: Ready" if hw["ffmpeg"] else "FFmpeg: Missing (run setup.bat)"
+
+            def apply_hw():
+                if not state["alive"]:
+                    return
+                vid_lbl.config(text=f"Video GPU:  {hw['video']}")
+                asr_lbl.config(text=f"Speech ASR: {hw['speech']}")
+                addr_lbl.config(text=f"{ff_txt}   ·   http://127.0.0.1:{port}")
+            root.after(0, apply_hw)
+        except Exception:  # noqa: BLE001
+            pass
+
+    threading.Thread(target=load_hw_bg, daemon=True).start()
+
+    # Background health & log tail watcher (zero main-thread HTTP blocking!)
+    def monitor_loop():
+        while state["alive"]:
+            state["up"] = server_running(port)
+            state["tail"] = _read_log_tail(log_file)
+            time.sleep(1.2)
+
+    threading.Thread(target=monitor_loop, daemon=True).start()
 
     last_tail = [""]
 
-    def refresh():
-        up = server_running(port)
-        if status_lbl.cget("text") not in ("✓ Desktop Icon Ready", "Creating icon…"):
-            status_lbl.config(text="● Running" if up else "○ Stopped", fg=OK if up else DIM)
-        try:
-            tail = log_file.read_text(encoding="utf-8", errors="replace")[-3500:] if log_file.is_file() else "Ready. Click 'Start & Open PeakCut' to begin.\n"
-        except OSError:
-            tail = ""
-        if tail != last_tail[0]:
+    def paint_ui():
+        if not state["alive"]:
+            return
+        if time.time() >= state["notice_until"]:
+            status_lbl.config(text="● Running" if state["up"] else "○ Stopped", fg=OK if state["up"] else DIM)
+        tail = state["tail"]
+        if tail and tail != last_tail[0]:
             last_tail[0] = tail
             log_box.config(state="normal")
             log_box.delete("1.0", "end")
             log_box.insert("end", tail)
             log_box.see("end")
             log_box.config(state="disabled")
-        root.after(1500, refresh)
+        root.after(600, paint_ui)
+
+    def on_close():
+        state["alive"] = False
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
 
     if "--no-autostart" not in sys.argv and not server_running(port):
         threading.Thread(target=lambda: launch._start(port), daemon=True).start()
 
-    refresh()
+    paint_ui()
     root.mainloop()
     return True
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    for _flag, _name in (("--data", "PEAKCUT_DATA"), ("--models", "PEAKCUT_MODELS")):
+        if _flag in argv[:-1]:
+            os.environ[_name] = argv[argv.index(_flag) + 1]
     if "--make-app" in argv:
         if os.name == "nt":
             made = build_windows_app(install_shortcuts=("--shortcuts" in argv))
@@ -465,10 +689,10 @@ def main(argv=None):
         return 0
     port = int(argv[argv.index("--port") + 1]) if "--port" in argv else config.PORT
     if "--quick" in argv:
-        launch.main(["--port", str(port)])
+        launch.main(argv)
         return 0
     if not run_gui(port):
-        launch.main(["--port", str(port)])
+        launch.main(argv)
     return 0
 
 
