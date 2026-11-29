@@ -139,6 +139,8 @@ class Gate:
                 cap = 26 * 1024 * 1024          # a campaign's logo: a picture, a GIF or a short video (MAX_LOGO_MB)
             elif method == "POST" and path == "/api/audio/upload":
                 cap = 41 * 1024 * 1024          # a custom background music track (up to 40 MB)
+            elif method == "POST" and path == "/api/editor/media/upload":
+                cap = (config.MAX_UPLOAD_MB + 8) * 1024 * 1024
             try:
                 if int(req.headers.get("content-length") or 0) > cap:
                     return await deny(413, f"That file is too big. The limit is {config.MAX_UPLOAD_MB} MB." if path == "/api/upload"
@@ -605,9 +607,10 @@ def brand(name: str):
 
 @app.get("/assets/{name}")
 def asset(name: str):
-    if not re.fullmatch(r"[\w\-]+\.js", name) or not (WEB / name).is_file():
+    if not re.fullmatch(r"[\w\-]+\.(js|css)", name) or not (WEB / name).is_file():
         raise HTTPException(404)
-    return FileResponse(WEB / name, media_type="text/javascript", headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"})
+    mime = "text/css" if name.endswith(".css") else "text/javascript"
+    return FileResponse(WEB / name, media_type=mime, headers={"Cache-Control": "public, max-age=86400, stale-while-revalidate=604800"})
 
 
 @app.get("/favicon.ico")
@@ -1395,6 +1398,211 @@ def pexels_save(request: Request, body: dict = Body(...)):
     out = broll.save_pexels_key(body.get("key") or "")
     ctx.bump()
     return out
+
+
+# ================================================================ OpenCut multi-track timeline editor
+@app.get("/api/editor/projects")
+def editor_projects_list():
+    from . import editor
+    return {"projects": editor.list_projects()}
+
+
+@app.post("/api/editor/projects")
+def editor_project_create(body: dict = Body(default={})):
+    from . import editor
+    _throttle("edproj:" + ctx.uid(), 60, 600)
+    try:
+        return editor.create_project(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/editor/from-clip")
+def editor_from_clip(body: dict = Body(...)):
+    from . import editor
+    _throttle("edclip:" + ctx.uid(), 60, 600)
+    jid = str(body.get("job") or "")
+    cid = str(body.get("clip") or "")
+    try:
+        return editor.create_from_clip(jid, cid)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/editor/projects/{pid}")
+def editor_project_get(pid: str):
+    from . import editor
+    try:
+        return editor.get_project(pid)
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+
+
+@app.put("/api/editor/projects/{pid}")
+def editor_project_save(pid: str, body: dict = Body(...)):
+    from . import editor
+    _throttle("edsave:" + ctx.uid(), 300, 600)
+    try:
+        return editor.update_project(pid, body)
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/editor/projects/{pid}")
+def editor_project_delete(pid: str):
+    from . import editor
+    try:
+        editor.delete_project(pid)
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+    return {"ok": True, "projects": editor.list_projects()}
+
+
+@app.post("/api/editor/projects/{pid}/captions")
+def editor_project_auto_captions(pid: str, body: dict = Body(default={})):
+    from . import editor
+    _throttle("edcap:" + ctx.uid(), 30, 600)
+    try:
+        return editor.auto_captions_for_project(pid, str(body.get("lang") or "en"))
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/editor/projects/{pid}/export")
+def editor_project_export(pid: str, body: dict = Body(default={})):
+    from . import editor
+    _throttle("edexp:" + ctx.uid(), 20, 600)
+    try:
+        if isinstance(body.get("project"), dict):
+            editor.update_project(pid, body["project"])
+        return editor.export_project(pid, save_to_library=bool(body.get("save_to_library", False)))
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/editor/projects/{pid}/download")
+def editor_project_download(pid: str, download: int = 0):
+    from . import editor
+    try:
+        proj = editor.get_project(pid)
+    except KeyError:
+        raise HTTPException(404, "No such project.")
+    f = editor.projects_dir() / pid / "export.mp4"
+    if not f.is_file():
+        raise HTTPException(404, "This project has not been exported yet.")
+    safe_name = re.sub(r"[^\w\- ]+", "", proj.get("name") or "project").strip()[:60] or "project"
+    return FileResponse(
+        f,
+        media_type="video/mp4",
+        filename=f"{safe_name}.mp4" if download else None,
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
+@app.get("/api/editor/projects/{pid}/cover.jpg")
+def editor_project_cover(pid: str):
+    from . import editor
+    try:
+        editor.get_project(pid)
+    except KeyError:
+        raise HTTPException(404)
+    f = editor.projects_dir() / pid / "export.jpg"
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
+
+
+@app.get("/api/editor/media")
+def editor_media_list():
+    from . import editor
+    return editor.list_media()
+
+
+@app.post("/api/editor/media/upload")
+async def editor_media_upload(file: UploadFile = File(...)):
+    from . import editor
+    _need_verified()
+    _quota()
+    _throttle("edup:" + ctx.uid(), 40, 600)
+    data = await file.read((config.MAX_UPLOAD_MB + 1) * 1024 * 1024)
+    try:
+        item = await run_in_threadpool(editor.save_media_upload, file.filename or "media.mp4", data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"item": item, "media": editor.list_media()}
+
+
+@app.delete("/api/editor/media/{mid}")
+def editor_media_delete(mid: str):
+    from . import editor
+    try:
+        editor.delete_media(mid)
+    except KeyError:
+        raise HTTPException(404, "No such media asset.")
+    return editor.list_media()
+
+
+@app.get("/api/editor/media/{mid}/file")
+def editor_media_file(mid: str):
+    from . import editor
+    p, _kind = editor.resolve_media_path(mid)
+    if not p or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/editor/media/{mid}/thumb.jpg")
+def editor_media_thumb(mid: str):
+    from . import editor
+    f = editor.media_dir() / f"{re.sub(r'[^a-zA-Z0-9_-]', '', mid)}.jpg"
+    if not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/editor/media/{mid}/waveform")
+def editor_media_waveform(mid: str, bins: int = 160):
+    from . import editor
+    p, _kind = editor.resolve_media_path(mid)
+    if not p or not p.is_file():
+        raise HTTPException(404, "No such media file.")
+    return {"peaks": editor.waveform_peaks(p, bins=bins)}
+
+
+@app.get("/api/editor/sound/bgm/{track_id}")
+def editor_sound_bgm(track_id: str):
+    from . import audio_fx
+    p = audio_fx.track_path(track_id)
+    if not p or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/editor/sound/sfx/{kind}")
+def editor_sound_sfx(kind: str):
+    from . import audio_fx
+    sfx_map = audio_fx.ensure_sfx()
+    p = sfx_map.get(kind)
+    if not p or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="audio/wav", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/editor/background/{bg_id}")
+def editor_background_file(bg_id: str):
+    from . import background
+    p = background.resolve_background(bg_id)
+    if not p or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.post("/api/jobs/{jid}/clips/{cid}/copy")

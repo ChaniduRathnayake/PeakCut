@@ -1,0 +1,817 @@
+/* ============================================================
+   OpenCut Multi-Track Timeline Editor Styles for PeakCut
+   Plain CSS, existing PeakCut warm palette, zero shadows, color-only hover states.
+   ============================================================ */
+
+.oc-studio {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 78px);
+  min-height: 580px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--frame);
+  color: var(--frame-text);
+  overflow: hidden;
+  user-select: none;
+}
+
+main:has(.oc-studio) .content {
+  padding: 10px 14px 12px;
+  max-width: none;
+}
+
+/* ---- Top Header Bar */
+.oc-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--frame-2);
+  border-bottom: 1px solid var(--frame-line);
+  min-height: 48px;
+  flex-wrap: wrap;
+}
+
+.oc-top-l, .oc-top-c, .oc-top-r {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oc-top-c {
+  margin: 0 auto;
+}
+
+.oc-proj-pick {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--frame-line);
+  background: var(--frame);
+  color: var(--frame-text);
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 190px;
+}
+
+.oc-proj-name {
+  height: 32px;
+  width: 185px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--frame-text);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.oc-proj-name:hover, .oc-proj-name:focus {
+  border-color: var(--brand);
+  background: var(--frame);
+}
+
+.oc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--frame-line);
+  background: var(--frame);
+  color: var(--frame-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.oc-btn:hover {
+  background: #382B24;
+  border-color: rgba(255,255,255,.16);
+}
+
+.oc-btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.oc-btn.primary:hover {
+  background: var(--brand-press);
+  border-color: var(--brand-press);
+}
+
+.oc-btn.danger {
+  background: rgba(211,52,63,.16);
+  border-color: transparent;
+  color: #FF8A92;
+}
+
+.oc-btn.danger:hover {
+  background: rgba(211,52,63,.26);
+}
+
+.oc-btn.icon {
+  width: 32px;
+  padding: 0;
+}
+
+.oc-btn.on {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+
+.oc-btn:disabled {
+  opacity: .4;
+  pointer-events: none;
+}
+
+.oc-aspect-seg {
+  display: inline-flex;
+  background: var(--frame);
+  border: 1px solid var(--frame-line);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.oc-aspect-seg button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--frame-dim);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oc-aspect-seg button:hover {
+  color: var(--frame-text);
+}
+
+.oc-aspect-seg button.on {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+
+/* ---- Upper Workspace: Left Asset Dock + Center Canvas + Right Inspector */
+.oc-work {
+  display: grid;
+  grid-template-columns: 330px minmax(260px, 1fr) 310px;
+  flex: 1;
+  min-height: 250px;
+  border-bottom: 1px solid var(--frame-line);
+  overflow: hidden;
+}
+
+@media (max-width: 1240px) {
+  .oc-work {
+    grid-template-columns: 280px minmax(220px, 1fr) 275px;
+  }
+}
+
+/* ---- Left Asset Dock (9 OpenCut Tabs) */
+.oc-dock {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  background: var(--frame-2);
+  border-right: 1px solid var(--frame-line);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.oc-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 5px;
+  background: var(--frame);
+  border-right: 1px solid var(--frame-line);
+  overflow-y: auto;
+}
+
+.oc-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 2px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--frame-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.oc-tab:hover {
+  background: var(--frame-2);
+  color: var(--frame-text);
+}
+
+.oc-tab.on {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
+
+.oc-tab svg {
+  width: 16px;
+  height: 16px;
+}
+
+.oc-drawer {
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.oc-drawer h3 {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--frame-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.oc-drawer-sub {
+  font-size: 11.5px;
+  color: var(--frame-dim);
+  line-height: 1.4;
+}
+
+.oc-asset-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.oc-asset {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border: 1px solid var(--frame-line);
+  border-radius: 8px;
+  background: var(--frame);
+  cursor: pointer;
+  text-align: left;
+  position: relative;
+}
+
+.oc-asset:hover {
+  border-color: var(--brand);
+  background: #271E19;
+}
+
+.oc-asset-th {
+  position: relative;
+  aspect-ratio: 16/10;
+  border-radius: 5px;
+  background: #120D0B;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--frame-dim);
+  font-size: 20px;
+}
+
+.oc-asset-th img, .oc-asset-th video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.oc-asset-dur {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0,0,0,.72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.oc-asset-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--frame-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-asset-add {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: var(--brand-ink);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.oc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oc-row-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--frame-line);
+  border-radius: 8px;
+  background: var(--frame);
+}
+
+.oc-row-item:hover {
+  border-color: var(--brand);
+}
+
+.oc-row-item b {
+  display: block;
+  font-size: 12px;
+  color: var(--frame-text);
+}
+
+.oc-row-item small {
+  font-size: 11px;
+  color: var(--frame-dim);
+}
+
+/* ---- Center Preview Stage */
+.oc-center {
+  display: flex;
+  flex-direction: column;
+  background: #120D0A;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.oc-stage-wrap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  position: relative;
+  overflow: hidden;
+}
+
+.oc-canvas-box {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid rgba(255,255,255,.14);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #000;
+}
+
+#oc_canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: grab;
+}
+
+#oc_canvas:active {
+  cursor: grabbing;
+}
+
+.oc-transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--frame-2);
+  border-top: 1px solid var(--frame-line);
+}
+
+.oc-timecode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--brand);
+  min-width: 120px;
+}
+
+.oc-timecode span {
+  color: var(--frame-dim);
+  font-weight: 500;
+}
+
+/* ---- Right Inspector Panel */
+.oc-insp {
+  background: var(--frame-2);
+  border-left: 1px solid var(--frame-line);
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oc-insp-sec {
+  border-bottom: 1px solid var(--frame-line);
+  padding-bottom: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oc-insp-sec:last-child {
+  border-bottom: 0;
+}
+
+.oc-insp-sec h4 {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--frame-dim);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.oc-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.oc-field > span {
+  color: var(--frame-dim);
+  min-width: 72px;
+}
+
+.oc-field input[type="range"] {
+  flex: 1;
+  accent-color: var(--brand);
+  height: 5px;
+}
+
+.oc-field input[type="number"],
+.oc-field input[type="text"],
+.oc-field select,
+.oc-field textarea {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--frame-line);
+  background: var(--frame);
+  color: var(--frame-text);
+  font-size: 12px;
+}
+
+.oc-field textarea {
+  height: auto;
+  padding: 6px 8px;
+}
+
+.oc-field b {
+  font-size: 11.5px;
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.oc-kf-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.oc-kf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--frame);
+  border: 1px solid var(--brand);
+  font-size: 11px;
+  color: var(--frame-text);
+  cursor: pointer;
+}
+
+.oc-kf-pill i {
+  font-style: normal;
+  color: var(--frame-dim);
+}
+
+.oc-kf-pill i:hover {
+  color: #FF8A92;
+}
+
+/* ---- Bottom Multi-Track Timeline */
+.oc-tl-panel {
+  height: 255px;
+  min-height: 215px;
+  display: flex;
+  flex-direction: column;
+  background: var(--frame);
+}
+
+.oc-tl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--frame-2);
+  border-bottom: 1px solid var(--frame-line);
+  flex-wrap: wrap;
+}
+
+.oc-tl-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.oc-tl-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--frame-dim);
+}
+
+.oc-tl-zoom input[type="range"] {
+  width: 96px;
+  accent-color: var(--brand);
+}
+
+.oc-tl-body {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.oc-tl-heads {
+  background: var(--frame-2);
+  border-right: 1px solid var(--frame-line);
+  padding-top: 26px;
+  overflow: hidden;
+}
+
+.oc-track-head {
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--frame-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--frame-text);
+}
+
+.oc-track-head.sel {
+  background: rgba(255,139,51,.14);
+  color: var(--brand);
+}
+
+.oc-track-head span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-track-btns {
+  display: flex;
+  gap: 2px;
+}
+
+.oc-track-btns button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--frame-dim);
+  font-size: 11px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.oc-track-btns button:hover {
+  background: var(--frame);
+  color: var(--frame-text);
+}
+
+.oc-track-btns button.off {
+  color: #FF8A92;
+  background: rgba(211,52,63,.16);
+}
+
+.oc-tl-scroll {
+  position: relative;
+  overflow: auto;
+  background: #17110E;
+}
+
+.oc-tl-canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.oc-ruler {
+  position: sticky;
+  top: 0;
+  height: 26px;
+  background: #221915;
+  border-bottom: 1px solid var(--frame-line);
+  z-index: 4;
+  cursor: pointer;
+}
+
+.oc-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid rgba(255,255,255,.14);
+  padding-left: 4px;
+  font-size: 10px;
+  line-height: 24px;
+  color: var(--frame-dim);
+  pointer-events: none;
+}
+
+.oc-bm {
+  position: absolute;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  border-radius: 2px 2px 6px 6px;
+  font-size: 8px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  z-index: 5;
+}
+
+.oc-track-row {
+  position: relative;
+  height: 36px;
+  border-bottom: 1px solid rgba(255,255,255,.06);
+}
+
+.oc-track-row.sel {
+  background: rgba(255,139,51,.06);
+}
+
+.oc-clip {
+  position: absolute;
+  top: 3px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255,255,255,.22);
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  cursor: grab;
+  z-index: 2;
+}
+
+.oc-clip.k-video, .oc-clip.k-image {
+  background: #2B4C7E;
+}
+
+.oc-clip.k-audio {
+  background: #1B6B52;
+}
+
+.oc-clip.k-text {
+  background: #7C3AED;
+}
+
+.oc-clip.k-sticker {
+  background: #B45309;
+}
+
+.oc-clip.k-caption {
+  background: #9D174D;
+}
+
+.oc-clip.on {
+  border-color: var(--brand);
+  outline: 2px solid var(--brand);
+  outline-offset: -1px;
+  z-index: 3;
+}
+
+.oc-clip-lbl {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.oc-clip-wave {
+  position: absolute;
+  inset: 4px 6px;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  opacity: .38;
+  pointer-events: none;
+}
+
+.oc-clip-wave i {
+  flex: 1;
+  background: #fff;
+  border-radius: 1px;
+  min-width: 1px;
+}
+
+.oc-trim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  background: rgba(255,255,255,.25);
+  cursor: ew-resize;
+  z-index: 4;
+}
+
+.oc-trim:hover {
+  background: var(--brand);
+}
+
+.oc-trim.l {
+  left: 0;
+}
+
+.oc-trim.r {
+  right: 0;
+}
+
+.oc-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--brand);
+  z-index: 6;
+  pointer-events: none;
+}
+
+.oc-playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 12px;
+  height: 12px;
+  background: var(--brand);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
